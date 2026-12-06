@@ -76,6 +76,7 @@ paths:
       summary: List minted replication certificates
       parameters:
         - { name: artifact_hash, in: query, schema: { type: string } }
+        - { name: domain, in: query, schema: { type: string } }
         - { name: limit, in: query, schema: { type: integer, default: 20 } }
         - { name: offset, in: query, schema: { type: integer, default: 0 } }
       responses:

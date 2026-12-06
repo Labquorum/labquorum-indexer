@@ -16,6 +16,11 @@ type BountyFilter struct {
 	Claimant string
 }
 
+type CertificateFilter struct {
+	ArtifactHash string
+	Domain       string
+}
+
 type Store interface {
 	GetLastLedger(ctx context.Context) (int64, error)
 	SetLastLedger(ctx context.Context, ledger int64) error
@@ -39,7 +44,7 @@ type Store interface {
 	UpsertCertificate(ctx context.Context, c models.Certificate) error
 	SetCertificateDisputed(ctx context.Context, certID int64, disputed bool) error
 	GetCertificate(ctx context.Context, certID int64) (*models.Certificate, error)
-	ListCertificates(ctx context.Context, artifactHash string) ([]models.Certificate, error)
+	ListCertificates(ctx context.Context, filter CertificateFilter) ([]models.Certificate, error)
 
 	UpsertMetadata(ctx context.Context, m models.BountyMetadata) error
 	GetMetadata(ctx context.Context, artifactHash string) (*models.BountyMetadata, error)

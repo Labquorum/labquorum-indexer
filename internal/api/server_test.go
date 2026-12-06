@@ -309,4 +309,35 @@ func TestPOSTRateLimiter(t *testing.T) {
 	if !strings.Contains(string(xmlBody), "urn:labquorum:certificate:1") {
 		t.Fatalf("unexpected feed.xml content: %s", string(xmlBody))
 	}
+
+	// Verify domain filtering on /api/v1/certificates
+	_ = st.UpsertCertificate(context.Background(), models.Certificate{
+		CertID:       2,
+		BountyID:     2,
+		ArtifactHash: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+		Domain:       "BIOMED",
+		Replicator:   "GREP2",
+		Outcome:      "Reproduced",
+		QuorumVotes:  2,
+	})
+	for _, tc := range []struct {
+		url       string
+		wantTotal int
+	}{
+		{ts.URL + "/api/v1/certificates?domain=BIOMED", 1},
+		{ts.URL + "/api/v1/certificates?domain=ECON", 0},
+	} {
+		cResp, err := http.Get(tc.url)
+		if err != nil || cResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s failed: %v", tc.url, err)
+		}
+		var cOut struct {
+			Total int `json:"total"`
+		}
+		_ = json.NewDecoder(cResp.Body).Decode(&cOut)
+		cResp.Body.Close()
+		if cOut.Total != tc.wantTotal {
+			t.Fatalf("%s expected total %d, got %d", tc.url, tc.wantTotal, cOut.Total)
+		}
+	}
 }

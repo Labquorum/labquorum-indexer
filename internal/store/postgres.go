@@ -412,13 +412,21 @@ func (p *PostgresStore) GetCertificate(ctx context.Context, certID int64) (*mode
 	return &c, nil
 }
 
-func (p *PostgresStore) ListCertificates(ctx context.Context, artifactHash string) ([]models.Certificate, error) {
+func (p *PostgresStore) ListCertificates(ctx context.Context, filter CertificateFilter) ([]models.Certificate, error) {
 	query := `SELECT cert_id, bounty_id, artifact_hash, target_uri, report_hash, report_uri,
 		domain, replicator, outcome, quorum_votes, issued_at, disputed FROM certificates`
+	var clauses []string
 	var args []any
-	if artifactHash != "" {
-		args = append(args, artifactHash)
-		query += " WHERE artifact_hash = $1"
+	if filter.ArtifactHash != "" {
+		args = append(args, filter.ArtifactHash)
+		clauses = append(clauses, fmt.Sprintf("artifact_hash = $%d", len(args)))
+	}
+	if filter.Domain != "" {
+		args = append(args, filter.Domain)
+		clauses = append(clauses, fmt.Sprintf("domain = $%d", len(args)))
+	}
+	if len(clauses) > 0 {
+		query += " WHERE " + strings.Join(clauses, " AND ")
 	}
 	query += " ORDER BY cert_id DESC"
 

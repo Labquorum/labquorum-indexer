@@ -253,12 +253,15 @@ func (m *MemoryStore) GetCertificate(_ context.Context, certID int64) (*models.C
 	return &cp, nil
 }
 
-func (m *MemoryStore) ListCertificates(_ context.Context, artifactHash string) ([]models.Certificate, error) {
+func (m *MemoryStore) ListCertificates(_ context.Context, filter CertificateFilter) ([]models.Certificate, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make([]models.Certificate, 0, len(m.certificates))
 	for _, c := range m.certificates {
-		if artifactHash != "" && c.ArtifactHash != artifactHash {
+		if filter.ArtifactHash != "" && c.ArtifactHash != filter.ArtifactHash {
+			continue
+		}
+		if filter.Domain != "" && c.Domain != filter.Domain {
 			continue
 		}
 		out = append(out, c)

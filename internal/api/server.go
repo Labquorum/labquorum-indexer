@@ -327,8 +327,12 @@ func (s *Server) handleUpsertMetadata(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListCertificates(w http.ResponseWriter, r *http.Request) {
-	hash := strings.TrimPrefix(strings.ToLower(r.URL.Query().Get("artifact_hash")), "0x")
-	certs, err := s.store.ListCertificates(r.Context(), hash)
+	q := r.URL.Query()
+	hash := strings.TrimPrefix(strings.ToLower(q.Get("artifact_hash")), "0x")
+	certs, err := s.store.ListCertificates(r.Context(), store.CertificateFilter{
+		ArtifactHash: hash,
+		Domain:       q.Get("domain"),
+	})
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, "failed to list certificates")
 		return
@@ -347,7 +351,7 @@ func (s *Server) handleListCertificates(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleCertificatesFeed(w http.ResponseWriter, r *http.Request) {
-	certs, err := s.store.ListCertificates(r.Context(), "")
+	certs, err := s.store.ListCertificates(r.Context(), store.CertificateFilter{})
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, "failed to load certificate feed")
 		return
@@ -382,7 +386,7 @@ type atomLink struct {
 }
 
 func (s *Server) handleCertificatesFeedXML(w http.ResponseWriter, r *http.Request) {
-	certs, err := s.store.ListCertificates(r.Context(), "")
+	certs, err := s.store.ListCertificates(r.Context(), store.CertificateFilter{})
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, "failed to load certificate feed")
 		return
@@ -445,7 +449,7 @@ func (s *Server) handleGetCertificate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCertsByArtifact(w http.ResponseWriter, r *http.Request) {
 	hash := strings.TrimPrefix(strings.ToLower(r.PathValue("hash")), "0x")
-	certs, err := s.store.ListCertificates(r.Context(), hash)
+	certs, err := s.store.ListCertificates(r.Context(), store.CertificateFilter{ArtifactHash: hash})
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, "failed to query certificates")
 		return
@@ -515,7 +519,7 @@ func (s *Server) handleVerifyArtifact(w http.ResponseWriter, r *http.Request) {
 	}
 	sum := sha256.Sum256([]byte(req.Content))
 	digest := hex.EncodeToString(sum[:])
-	certs, _ := s.store.ListCertificates(r.Context(), digest)
+	certs, _ := s.store.ListCertificates(r.Context(), store.CertificateFilter{ArtifactHash: digest})
 	if certs == nil {
 		certs = []models.Certificate{}
 	}

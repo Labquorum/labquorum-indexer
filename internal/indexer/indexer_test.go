@@ -138,7 +138,7 @@ func TestIndexerLifecycleEvents(t *testing.T) {
 	if b.Status != "Finalized" || b.ReproducedVotes != 1 || *b.CertificateID != 1 {
 		t.Fatalf("unexpected bounty state: %+v", b)
 	}
-	certs, _ := st.ListCertificates(ctx, b.ArtifactHash)
+	certs, _ := st.ListCertificates(ctx, store.CertificateFilter{ArtifactHash: b.ArtifactHash})
 	if len(certs) != 1 || certs[0].Outcome != "Reproduced" {
 		t.Fatalf("unexpected certificates: %+v", certs)
 	}
@@ -385,5 +385,25 @@ func TestIndexerEventEdgeCases(t *testing.T) {
 	}
 	if b.RewardAmount != 55_0000000 || b.ReviewerPool != 16_0000000 {
 		t.Fatalf("unexpected reward/pool after edge-case top-ups: %+v", b)
+	}
+}
+
+func TestIndexerRunGracefulShutdown(t *testing.T) {
+	st := store.NewMemoryStore()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	idx := New(soroban.NewRPCClient("http://localhost"), st, nil, 0, 10*time.Millisecond, logger)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		idx.Run(ctx)
+		close(done)
+	}()
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Indexer.Run did not exit cleanly after context cancellation")
 	}
 }
