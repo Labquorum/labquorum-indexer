@@ -244,6 +244,29 @@ func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics
 		}
 		return idx.store.SetReviewerStatus(ctx, soroban.ScValToString(topics[1]), soroban.ScValToBool(fields["active"]))
 
+	case "steward_updated":
+		if len(topics) < 2 {
+			return nil
+		}
+		domain := soroban.ScValToString(topics[1])
+		steward := soroban.ScValToString(fields["steward"])
+		return idx.store.SetDomainSteward(ctx, domain, steward, ts)
+
+	case "bounty_topped_up":
+		if len(topics) < 2 {
+			return nil
+		}
+		b, err := idx.store.GetBounty(ctx, soroban.ScValToInt64(topics[1]))
+		if err != nil {
+			return err
+		}
+		if newReward := soroban.ScValToInt64(fields["new_reward_amount"]); newReward > 0 {
+			b.RewardAmount = newReward
+		} else {
+			b.RewardAmount += soroban.ScValToInt64(fields["additional_amount"])
+		}
+		return idx.store.UpsertBounty(ctx, *b)
+
 	case "bounty_created":
 		if len(topics) < 3 {
 			return nil
@@ -416,6 +439,9 @@ func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics
 		}
 		b.Status = "Expired"
 		b.ClaimBondHeld = 0
+		b.Claimant = nil
+		b.ClaimExpiresAt = 0
+		b.ReviewExpiresAt = 0
 		return idx.store.UpsertBounty(ctx, *b)
 
 	case "certificate_minted":

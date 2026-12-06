@@ -139,6 +139,45 @@ func (p *PostgresStore) ListReviewers(ctx context.Context, domain string, active
 	return out, rows.Err()
 }
 
+func (p *PostgresStore) SetDomainSteward(ctx context.Context, domain string, steward string, updatedAt int64) error {
+	if steward == "" {
+		_, err := p.pool.Exec(ctx, `DELETE FROM domain_stewards WHERE domain = $1`, domain)
+		if err != nil {
+			return fmt.Errorf("delete domain steward: %w", err)
+		}
+		return nil
+	}
+	_, err := p.pool.Exec(ctx, `
+		INSERT INTO domain_stewards (domain, steward, updated_at)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (domain) DO UPDATE SET
+			steward = EXCLUDED.steward,
+			updated_at = EXCLUDED.updated_at`,
+		domain, steward, updatedAt)
+	if err != nil {
+		return fmt.Errorf("upsert domain steward: %w", err)
+	}
+	return nil
+}
+
+func (p *PostgresStore) ListDomainStewards(ctx context.Context) ([]models.DomainSteward, error) {
+	rows, err := p.pool.Query(ctx, `SELECT domain, steward, updated_at FROM domain_stewards ORDER BY domain ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list domain stewards: %w", err)
+	}
+	defer rows.Close()
+
+	var out []models.DomainSteward
+	for rows.Next() {
+		var s models.DomainSteward
+		if err := rows.Scan(&s.Domain, &s.Steward, &s.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan domain steward: %w", err)
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
 func (p *PostgresStore) UpsertBounty(ctx context.Context, b models.Bounty) error {
 	_, err := p.pool.Exec(ctx, `
 		INSERT INTO bounties (
@@ -203,7 +242,7 @@ func (p *PostgresStore) GetBounty(ctx context.Context, id int64) (*models.Bounty
 	return &b, nil
 }
 
-func (p *PostgresStore) ListBounties(ctx context.Context, filter BountyFilter) ([]models.Bounty, error) {
+func buildBountyFilter(prefix string, filter BountyFilter) ([]string, []any) {
 	var clauses []string
 	var args []any
 	addClause := func(col, val string) {
@@ -211,28 +250,16 @@ func (p *PostgresStore) ListBounties(ctx context.Context, filter BountyFilter) (
 			return
 		}
 		args = append(args, val)
-		clauses = append(clauses, fmt.Sprintf("%s = $%d", col, len(args)))
+		clauses = append(clauses, fmt.Sprintf("%s%s = $%d", prefix, col, len(args)))
 	}
 	addClause("status", filter.Status)
 	addClause("domain", filter.Domain)
 	addClause("sponsor", filter.Sponsor)
 	addClause("claimant", filter.Claimant)
+	return clauses, args
+}
 
-	query := `SELECT id, sponsor, title, artifact_hash, rubric_uri, domain, reward_amount, reviewer_pool,
-		required_quorum, claim_deadline, status, claimant, claim_bond_held, claim_expires_at,
-		report_hash, report_uri, review_expires_at, reproduced_votes, failed_votes,
-		inconclusive_votes, final_outcome, certificate_id, created_at FROM bounties`
-	if len(clauses) > 0 {
-		query += " WHERE " + strings.Join(clauses, " AND ")
-	}
-	query += " ORDER BY id DESC"
-
-	rows, err := p.pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list bounties: %w", err)
-	}
-	defer rows.Close()
-
+func scanBounties(rows pgx.Rows) ([]models.Bounty, error) {
 	var out []models.Bounty
 	for rows.Next() {
 		var b models.Bounty
@@ -247,6 +274,51 @@ func (p *PostgresStore) ListBounties(ctx context.Context, filter BountyFilter) (
 		out = append(out, b)
 	}
 	return out, rows.Err()
+}
+
+const bountySelectColumns = `b.id, b.sponsor, b.title, b.artifact_hash, b.rubric_uri, b.domain, b.reward_amount, b.reviewer_pool,
+		b.required_quorum, b.claim_deadline, b.status, b.claimant, b.claim_bond_held, b.claim_expires_at,
+		b.report_hash, b.report_uri, b.review_expires_at, b.reproduced_votes, b.failed_votes,
+		b.inconclusive_votes, b.final_outcome, b.certificate_id, b.created_at`
+
+func (p *PostgresStore) ListBounties(ctx context.Context, filter BountyFilter) ([]models.Bounty, error) {
+	clauses, args := buildBountyFilter("b.", filter)
+	query := "SELECT " + bountySelectColumns + " FROM bounties b"
+	if len(clauses) > 0 {
+		query += " WHERE " + strings.Join(clauses, " AND ")
+	}
+	query += " ORDER BY b.id DESC"
+
+	rows, err := p.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list bounties: %w", err)
+	}
+	defer rows.Close()
+	return scanBounties(rows)
+}
+
+func (p *PostgresStore) SearchBounties(ctx context.Context, query string, filter BountyFilter) ([]models.Bounty, error) {
+	clauses, args := buildBountyFilter("b.", filter)
+	if q := strings.TrimSpace(query); q != "" {
+		args = append(args, "%"+q+"%")
+		n := len(args)
+		clauses = append(clauses, fmt.Sprintf(
+			"(b.title ILIKE $%d OR b.artifact_hash ILIKE $%d OR b.domain ILIKE $%d OR COALESCE(m.doi, '') ILIKE $%d OR COALESCE(m.summary, '') ILIKE $%d OR COALESCE(m.repo_url, '') ILIKE $%d)",
+			n, n, n, n, n, n,
+		))
+	}
+	sqlText := "SELECT " + bountySelectColumns + " FROM bounties b LEFT JOIN bounty_metadata m ON m.artifact_hash = b.artifact_hash"
+	if len(clauses) > 0 {
+		sqlText += " WHERE " + strings.Join(clauses, " AND ")
+	}
+	sqlText += " ORDER BY b.id DESC"
+
+	rows, err := p.pool.Query(ctx, sqlText, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search bounties: %w", err)
+	}
+	defer rows.Close()
+	return scanBounties(rows)
 }
 
 func (p *PostgresStore) UpsertVote(ctx context.Context, v models.VerdictVote) error {

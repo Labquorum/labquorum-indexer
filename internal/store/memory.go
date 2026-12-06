@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/Labquorum/labquorum-indexer/internal/models"
@@ -12,6 +13,7 @@ type MemoryStore struct {
 	mu           sync.RWMutex
 	lastLedger   int64
 	reviewers    map[string]models.Reviewer
+	stewards     map[string]models.DomainSteward
 	bounties     map[int64]models.Bounty
 	votes        map[int64]map[string]models.VerdictVote
 	certificates map[int64]models.Certificate
@@ -21,6 +23,7 @@ type MemoryStore struct {
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		reviewers:    make(map[string]models.Reviewer),
+		stewards:     make(map[string]models.DomainSteward),
 		bounties:     make(map[int64]models.Bounty),
 		votes:        make(map[int64]map[string]models.VerdictVote),
 		certificates: make(map[int64]models.Certificate),
@@ -90,6 +93,32 @@ func (m *MemoryStore) ListReviewers(_ context.Context, domain string, activeOnly
 	return out, nil
 }
 
+func (m *MemoryStore) SetDomainSteward(_ context.Context, domain string, steward string, updatedAt int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if steward == "" {
+		delete(m.stewards, domain)
+		return nil
+	}
+	m.stewards[domain] = models.DomainSteward{
+		Domain:    domain,
+		Steward:   steward,
+		UpdatedAt: updatedAt,
+	}
+	return nil
+}
+
+func (m *MemoryStore) ListDomainStewards(_ context.Context) ([]models.DomainSteward, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]models.DomainSteward, 0, len(m.stewards))
+	for _, s := range m.stewards {
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Domain < out[j].Domain })
+	return out, nil
+}
+
 func (m *MemoryStore) UpsertBounty(_ context.Context, b models.Bounty) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -108,22 +137,56 @@ func (m *MemoryStore) GetBounty(_ context.Context, id int64) (*models.Bounty, er
 	return &cp, nil
 }
 
+func matchesBountyFilter(b models.Bounty, filter BountyFilter) bool {
+	if filter.Status != "" && b.Status != filter.Status {
+		return false
+	}
+	if filter.Domain != "" && b.Domain != filter.Domain {
+		return false
+	}
+	if filter.Sponsor != "" && b.Sponsor != filter.Sponsor {
+		return false
+	}
+	if filter.Claimant != "" && (b.Claimant == nil || *b.Claimant != filter.Claimant) {
+		return false
+	}
+	return true
+}
+
 func (m *MemoryStore) ListBounties(_ context.Context, filter BountyFilter) ([]models.Bounty, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make([]models.Bounty, 0, len(m.bounties))
 	for _, b := range m.bounties {
-		if filter.Status != "" && b.Status != filter.Status {
+		if !matchesBountyFilter(b, filter) {
 			continue
 		}
-		if filter.Domain != "" && b.Domain != filter.Domain {
+		out = append(out, b)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	return out, nil
+}
+
+func (m *MemoryStore) SearchBounties(_ context.Context, query string, filter BountyFilter) ([]models.Bounty, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	q := strings.ToLower(strings.TrimSpace(query))
+	out := make([]models.Bounty, 0, len(m.bounties))
+	for _, b := range m.bounties {
+		if !matchesBountyFilter(b, filter) {
 			continue
 		}
-		if filter.Sponsor != "" && b.Sponsor != filter.Sponsor {
-			continue
-		}
-		if filter.Claimant != "" && (b.Claimant == nil || *b.Claimant != filter.Claimant) {
-			continue
+		if q != "" {
+			meta := m.metadata[b.ArtifactHash]
+			matched := strings.Contains(strings.ToLower(b.Title), q) ||
+				strings.Contains(strings.ToLower(b.ArtifactHash), q) ||
+				strings.Contains(strings.ToLower(b.Domain), q) ||
+				strings.Contains(strings.ToLower(meta.DOI), q) ||
+				strings.Contains(strings.ToLower(meta.Summary), q) ||
+				strings.Contains(strings.ToLower(meta.RepoURL), q)
+			if !matched {
+				continue
+			}
 		}
 		out = append(out, b)
 	}

@@ -83,3 +83,11 @@ CREATE TABLE IF NOT EXISTS bounty_metadata (
     reproduction_steps TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_bounty_metadata_doi ON bounty_metadata (doi);
+
+CREATE TABLE IF NOT EXISTS domain_stewards (
+    domain TEXT PRIMARY KEY,
+    steward TEXT NOT NULL,
+    updated_at BIGINT NOT NULL DEFAULT 0
+);

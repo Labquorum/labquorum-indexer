@@ -42,6 +42,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	s.mux.HandleFunc("GET /api/v1/bounties", s.handleListBounties)
+	s.mux.HandleFunc("GET /api/v1/bounties/search", s.handleSearchBounties)
 	s.mux.HandleFunc("GET /api/v1/bounties/{id}", s.handleGetBounty)
 	s.mux.HandleFunc("POST /api/v1/bounties/metadata", s.handleUpsertMetadata)
 	s.mux.HandleFunc("GET /api/v1/certificates", s.handleListCertificates)
@@ -50,6 +51,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/certificates/by-artifact/{hash}", s.handleCertsByArtifact)
 	s.mux.HandleFunc("GET /api/v1/reviewers", s.handleListReviewers)
 	s.mux.HandleFunc("GET /api/v1/reviewers/{address}", s.handleGetReviewer)
+	s.mux.HandleFunc("GET /api/v1/stewards", s.handleListStewards)
 	s.mux.HandleFunc("POST /api/v1/verify-artifact", s.handleVerifyArtifact)
 }
 
@@ -108,6 +110,24 @@ func paginateSlice[T any](items []T, offset, limit int) ([]T, int) {
 	return items[offset:end], total
 }
 
+func (s *Server) writePaginatedBounties(w http.ResponseWriter, r *http.Request, bounties []models.Bounty, query string) {
+	if bounties == nil {
+		bounties = []models.Bounty{}
+	}
+	offset, limit := parsePagination(r)
+	page, total := paginateSlice(bounties, offset, limit)
+	payload := map[string]any{
+		"bounties": page,
+		"total":    total,
+		"limit":    limit,
+		"offset":   offset,
+	}
+	if query != "" {
+		payload["query"] = query
+	}
+	s.writeJSON(w, http.StatusOK, payload)
+}
+
 func (s *Server) handleListBounties(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	bounties, err := s.store.ListBounties(r.Context(), store.BountyFilter{
@@ -120,17 +140,23 @@ func (s *Server) handleListBounties(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusInternalServerError, "failed to list bounties")
 		return
 	}
-	if bounties == nil {
-		bounties = []models.Bounty{}
-	}
-	offset, limit := parsePagination(r)
-	page, total := paginateSlice(bounties, offset, limit)
-	s.writeJSON(w, http.StatusOK, map[string]any{
-		"bounties": page,
-		"total":    total,
-		"limit":    limit,
-		"offset":   offset,
+	s.writePaginatedBounties(w, r, bounties, "")
+}
+
+func (s *Server) handleSearchBounties(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	term := strings.TrimSpace(q.Get("q"))
+	bounties, err := s.store.SearchBounties(r.Context(), term, store.BountyFilter{
+		Status:   q.Get("status"),
+		Domain:   q.Get("domain"),
+		Sponsor:  q.Get("sponsor"),
+		Claimant: q.Get("claimant"),
 	})
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to search bounties")
+		return
+	}
+	s.writePaginatedBounties(w, r, bounties, term)
 }
 
 func (s *Server) handleGetBounty(w http.ResponseWriter, r *http.Request) {
@@ -306,6 +332,18 @@ func (s *Server) handleGetReviewer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, http.StatusOK, rev)
+}
+
+func (s *Server) handleListStewards(w http.ResponseWriter, r *http.Request) {
+	stewards, err := s.store.ListDomainStewards(r.Context())
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to list domain stewards")
+		return
+	}
+	if stewards == nil {
+		stewards = []models.DomainSteward{}
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"stewards": stewards})
 }
 
 type verifyArtifactRequest struct {

@@ -12,6 +12,12 @@ type Reviewer struct {
 	RegisteredAt      int64  `json:"registered_at"`
 }
 
+type DomainSteward struct {
+	Domain    string `json:"domain"`
+	Steward   string `json:"steward"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
 type Bounty struct {
 	ID                int64   `json:"id"`
 	Sponsor           string  `json:"sponsor"`

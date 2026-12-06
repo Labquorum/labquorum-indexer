@@ -24,10 +24,13 @@ type Store interface {
 	SetReviewerStatus(ctx context.Context, address string, active bool) error
 	GetReviewer(ctx context.Context, address string) (*models.Reviewer, error)
 	ListReviewers(ctx context.Context, domain string, activeOnly bool) ([]models.Reviewer, error)
+	SetDomainSteward(ctx context.Context, domain string, steward string, updatedAt int64) error
+	ListDomainStewards(ctx context.Context) ([]models.DomainSteward, error)
 
 	UpsertBounty(ctx context.Context, b models.Bounty) error
 	GetBounty(ctx context.Context, id int64) (*models.Bounty, error)
 	ListBounties(ctx context.Context, filter BountyFilter) ([]models.Bounty, error)
+	SearchBounties(ctx context.Context, query string, filter BountyFilter) ([]models.Bounty, error)
 
 	UpsertVote(ctx context.Context, v models.VerdictVote) error
 	ClearVotes(ctx context.Context, bountyID int64) error

@@ -142,6 +142,70 @@ func TestIndexerLifecycleEvents(t *testing.T) {
 	if len(certs) != 1 || certs[0].Outcome != "Reproduced" {
 		t.Fatalf("unexpected certificates: %+v", certs)
 	}
+
+	// Verify steward_updated assign/revoke, bounty_topped_up, and bounty_expired
+	if err := idx.ApplyDecodedEvent(ctx, 110, []xdr.ScVal{
+		sym("steward_updated"),
+		sym("BIOMED"),
+	}, mapv(
+		xdr.ScMapEntry{Key: sym("steward"), Val: strv("GBIOMEDSTEWARD")},
+	)); err != nil {
+		t.Fatalf("steward_updated assign: %v", err)
+	}
+	stewards, _ := st.ListDomainStewards(ctx)
+	if len(stewards) != 1 || stewards[0].Steward != "GBIOMEDSTEWARD" {
+		t.Fatalf("expected BIOMED steward, got %+v", stewards)
+	}
+	if err := idx.ApplyDecodedEvent(ctx, 111, []xdr.ScVal{
+		sym("steward_updated"),
+		sym("BIOMED"),
+	}, mapv(
+		xdr.ScMapEntry{Key: sym("steward"), Val: xdr.ScVal{Type: xdr.ScValTypeScvVoid}},
+	)); err != nil {
+		t.Fatalf("steward_updated clear: %v", err)
+	}
+	if stewardsAfter, _ := st.ListDomainStewards(ctx); len(stewardsAfter) != 0 {
+		t.Fatalf("expected cleared stewards, got %+v", stewardsAfter)
+	}
+
+	if err := idx.ApplyDecodedEvent(ctx, 112, []xdr.ScVal{
+		sym("bounty_created"),
+		u64v(2),
+		strv("GSPONSOR123"),
+	}, mapv(
+		xdr.ScMapEntry{Key: sym("domain"), Val: sym("STEM")},
+		xdr.ScMapEntry{Key: sym("artifact_hash"), Val: bytesv(hash)},
+		xdr.ScMapEntry{Key: sym("reward_amount"), Val: i128v(50_0000000)},
+		xdr.ScMapEntry{Key: sym("reviewer_pool"), Val: i128v(10_0000000)},
+		xdr.ScMapEntry{Key: sym("required_quorum"), Val: u32v(2)},
+		xdr.ScMapEntry{Key: sym("claim_deadline"), Val: u64v(2000000)},
+	)); err != nil {
+		t.Fatalf("bounty_created #2: %v", err)
+	}
+	if err := idx.ApplyDecodedEvent(ctx, 113, []xdr.ScVal{
+		sym("bounty_topped_up"),
+		u64v(2),
+		strv("GSPONSOR123"),
+	}, mapv(
+		xdr.ScMapEntry{Key: sym("additional_amount"), Val: i128v(25_0000000)},
+		xdr.ScMapEntry{Key: sym("new_reward_amount"), Val: i128v(75_0000000)},
+	)); err != nil {
+		t.Fatalf("bounty_topped_up: %v", err)
+	}
+	b2, _ := st.GetBounty(ctx, 2)
+	if b2.RewardAmount != 75_0000000 {
+		t.Fatalf("expected topped up reward 75_0000000, got %d", b2.RewardAmount)
+	}
+	if err := idx.ApplyDecodedEvent(ctx, 114, []xdr.ScVal{
+		sym("bounty_expired"),
+		u64v(2),
+	}, mapv()); err != nil {
+		t.Fatalf("bounty_expired: %v", err)
+	}
+	b2Exp, _ := st.GetBounty(ctx, 2)
+	if b2Exp.Status != "Expired" || b2Exp.ClaimBondHeld != 0 || b2Exp.Claimant != nil {
+		t.Fatalf("unexpected expired bounty state: %+v", b2Exp)
+	}
 }
 
 func TestDecodeBountyScVal(t *testing.T) {

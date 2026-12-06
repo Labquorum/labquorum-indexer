@@ -144,4 +144,43 @@ func TestAPIRoutes(t *testing.T) {
 		t.Fatalf("GET /api/v1/reviewers failed: %v", err)
 	}
 	rResp.Body.Close()
+
+	// Search bounties by DOI, title, and unmatched query
+	for _, tc := range []struct {
+		url      string
+		wantLen  int
+		wantName string
+	}{
+		{ts.URL + "/api/v1/bounties/search?q=10.1145", 1, "DOI match"},
+		{ts.URL + "/api/v1/bounties/search?q=raft&domain=CS_SYS", 1, "title+domain match"},
+		{ts.URL + "/api/v1/bounties/search?q=nonexistent-paper", 0, "miss"},
+	} {
+		sResp, err := http.Get(tc.url)
+		if err != nil || sResp.StatusCode != http.StatusOK {
+			t.Fatalf("%s failed: %v", tc.wantName, err)
+		}
+		var sOut struct {
+			Bounties []models.Bounty `json:"bounties"`
+			Total    int             `json:"total"`
+		}
+		_ = json.NewDecoder(sResp.Body).Decode(&sOut)
+		sResp.Body.Close()
+		if sOut.Total != tc.wantLen || len(sOut.Bounties) != tc.wantLen {
+			t.Fatalf("%s expected %d results, got %+v", tc.wantName, tc.wantLen, sOut)
+		}
+	}
+
+	_ = st.SetDomainSteward(ctx, "CS_SYS", "GSTEWARD1", 1000)
+	stResp, err := http.Get(ts.URL + "/api/v1/stewards")
+	if err != nil || stResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/stewards failed: %v", err)
+	}
+	var stOut struct {
+		Stewards []models.DomainSteward `json:"stewards"`
+	}
+	_ = json.NewDecoder(stResp.Body).Decode(&stOut)
+	stResp.Body.Close()
+	if len(stOut.Stewards) != 1 || stOut.Stewards[0].Steward != "GSTEWARD1" {
+		t.Fatalf("unexpected stewards response: %+v", stOut)
+	}
 }
