@@ -63,6 +63,7 @@ func main() {
 	go idx.Run(ctx)
 
 	srv := api.NewServer(cfg, st, logger)
+	srv.SetMetrics(idx.Metrics())
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           srv.Handler(),

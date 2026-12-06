@@ -21,6 +21,7 @@ type Indexer struct {
 	startLedger    uint64
 	interval       time.Duration
 	logger         *slog.Logger
+	metrics        *SyncMetrics
 }
 
 func New(
@@ -44,7 +45,12 @@ func New(
 		startLedger: startLedger,
 		interval:    interval,
 		logger:      logger,
+		metrics:     &SyncMetrics{},
 	}
+}
+
+func (idx *Indexer) Metrics() *SyncMetrics {
+	return idx.metrics
 }
 
 func (idx *Indexer) SetContracts(escrowID, repRegistryID string) {
@@ -147,8 +153,14 @@ func (idx *Indexer) Run(ctx context.Context) {
 }
 
 func (idx *Indexer) SyncOnce(ctx context.Context) error {
+	if idx.metrics != nil {
+		idx.metrics.IncSyncRuns()
+	}
 	lastLedger, err := idx.store.GetLastLedger(ctx)
 	if err != nil {
+		if idx.metrics != nil {
+			idx.metrics.IncSyncErrors()
+		}
 		return err
 	}
 	fromLedger := uint64(lastLedger)
@@ -158,6 +170,9 @@ func (idx *Indexer) SyncOnce(ctx context.Context) error {
 		} else {
 			latest, err := idx.rpc.GetLatestLedger(ctx)
 			if err != nil {
+				if idx.metrics != nil {
+					idx.metrics.IncSyncErrors()
+				}
 				return err
 			}
 			if latest > 5000 {
@@ -181,19 +196,32 @@ func (idx *Indexer) SyncOnce(ctx context.Context) error {
 		Pagination: &soroban.Pagination{Limit: 100},
 	})
 	if err != nil {
+		if idx.metrics != nil {
+			idx.metrics.IncSyncErrors()
+		}
 		return err
 	}
 
 	for _, ev := range res.Events {
 		if err := idx.HandleRawEvent(ctx, ev); err != nil {
 			idx.logger.Warn("failed to handle contract event", "id", ev.ID, "error", err)
+			continue
+		}
+		if idx.metrics != nil {
+			idx.metrics.IncEventsIndexed(1)
 		}
 	}
 
 	if res.LatestLedger > 0 {
 		if err := idx.store.SetLastLedger(ctx, int64(res.LatestLedger)); err != nil {
+			if idx.metrics != nil {
+				idx.metrics.IncSyncErrors()
+			}
 			return err
 		}
+	}
+	if idx.metrics != nil {
+		idx.metrics.SetLastSyncUnix(time.Now().Unix())
 	}
 	return nil
 }

@@ -8,9 +8,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Labquorum/labquorum-indexer/internal/config"
+	"github.com/Labquorum/labquorum-indexer/internal/indexer"
 	"github.com/Labquorum/labquorum-indexer/internal/models"
 	"github.com/Labquorum/labquorum-indexer/internal/store"
 )
@@ -36,6 +39,10 @@ func TestAPIRoutes(t *testing.T) {
 	})
 
 	srv := NewServer(config.Config{AllowedOrigins: "*"}, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	metrics := &indexer.SyncMetrics{}
+	metrics.IncSyncRuns()
+	metrics.IncEventsIndexed(3)
+	srv.SetMetrics(metrics)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -183,4 +190,92 @@ func TestAPIRoutes(t *testing.T) {
 	if len(stOut.Stewards) != 1 || stOut.Stewards[0].Steward != "GSTEWARD1" {
 		t.Fatalf("unexpected stewards response: %+v", stOut)
 	}
+
+	// Verify Prometheus /metrics exposition
+	mPromResp, err := http.Get(ts.URL + "/metrics")
+	if err != nil || mPromResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /metrics failed: %v", err)
+	}
+	mBody, _ := io.ReadAll(mPromResp.Body)
+	mPromResp.Body.Close()
+	promStr := string(mBody)
+	for _, needle := range []string{
+		"labquorum_bounties_total 1",
+		"labquorum_indexer_sync_runs_total 1",
+		"labquorum_indexer_events_indexed_total 3",
+	} {
+		if !strings.Contains(promStr, needle) {
+			t.Fatalf("expected metric %q in:\n%s", needle, promStr)
+		}
+	}
+
+	// Verify pagination cursor headers when total > limit
+	_ = st.UpsertBounty(ctx, models.Bounty{
+		ID:             2,
+		Sponsor:        "GSPONSOR",
+		Title:          "TLA+ Paxos Spec",
+		ArtifactHash:   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		Domain:         "CS_SYS",
+		RewardAmount:   50_0000000,
+		ReviewerPool:   10_0000000,
+		RequiredQuorum: 2,
+		Status:         "Open",
+	})
+	pResp, err := http.Get(ts.URL + "/api/v1/bounties/search?q=TLA&limit=1&offset=0")
+	if err != nil || pResp.StatusCode != http.StatusOK {
+		t.Fatalf("paginated search failed: %v", err)
+	}
+	if pResp.Header.Get("X-Total-Count") != "2" {
+		t.Fatalf("expected X-Total-Count=2, got %q", pResp.Header.Get("X-Total-Count"))
+	}
+	if !strings.Contains(pResp.Header.Get("Link"), `rel="next"`) {
+		t.Fatalf("expected Link rel=next header, got %q", pResp.Header.Get("Link"))
+	}
+	var pOut struct {
+		Total      int  `json:"total"`
+		NextOffset *int `json:"next_offset"`
+	}
+	_ = json.NewDecoder(pResp.Body).Decode(&pOut)
+	pResp.Body.Close()
+	if pOut.Total != 2 || pOut.NextOffset == nil || *pOut.NextOffset != 1 {
+		t.Fatalf("expected next_offset=1, got %+v", pOut)
+	}
+}
+
+func TestPOSTRateLimiter(t *testing.T) {
+	st := store.NewMemoryStore()
+	srv := NewServer(config.Config{AllowedOrigins: "*"}, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv.SetPostRateLimit(2, time.Minute)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	for i := 0; i < 2; i++ {
+		resp, err := http.Post(ts.URL+"/api/v1/verify-artifact", "application/json", bytes.NewBufferString(`{"content":"item"}`))
+		if err != nil {
+			t.Fatalf("POST #%d err: %v", i+1, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("POST #%d status=%d, want 200", i+1, resp.StatusCode)
+		}
+	}
+
+	blocked, err := http.Post(ts.URL+"/api/v1/verify-artifact", "application/json", bytes.NewBufferString(`{"content":"item"}`))
+	if err != nil {
+		t.Fatalf("POST #3 err: %v", err)
+	}
+	blocked.Body.Close()
+	if blocked.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("POST #3 status=%d, want 429", blocked.StatusCode)
+	}
+	if blocked.Header.Get("Retry-After") == "" {
+		t.Fatal("expected Retry-After header on 429 response")
+	}
+
+	// GET requests remain unrestricted
+	gResp, err := http.Get(ts.URL + "/health")
+	if err != nil || gResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /health after rate limit failed: %v", err)
+	}
+	gResp.Body.Close()
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -12,34 +13,51 @@ import (
 	"time"
 
 	"github.com/Labquorum/labquorum-indexer/internal/config"
+	"github.com/Labquorum/labquorum-indexer/internal/indexer"
 	"github.com/Labquorum/labquorum-indexer/internal/models"
 	"github.com/Labquorum/labquorum-indexer/internal/store"
 )
 
+type MetricsProvider interface {
+	Snapshot() indexer.MetricsSnapshot
+}
+
 type Server struct {
-	cfg    config.Config
-	store  store.Store
-	logger *slog.Logger
-	mux    *http.ServeMux
+	cfg     config.Config
+	store   store.Store
+	logger  *slog.Logger
+	mux     *http.ServeMux
+	metrics MetricsProvider
+	limiter *postRateLimiter
 }
 
 func NewServer(cfg config.Config, st store.Store, logger *slog.Logger) *Server {
 	s := &Server{
-		cfg:    cfg,
-		store:  st,
-		logger: logger,
-		mux:    http.NewServeMux(),
+		cfg:     cfg,
+		store:   st,
+		logger:  logger,
+		mux:     http.NewServeMux(),
+		limiter: newPostRateLimiter(30, time.Minute),
 	}
 	s.routes()
 	return s
 }
 
+func (s *Server) SetMetrics(m MetricsProvider) {
+	s.metrics = m
+}
+
+func (s *Server) SetPostRateLimit(limit int, window time.Duration) {
+	s.limiter = newPostRateLimiter(limit, window)
+}
+
 func (s *Server) Handler() http.Handler {
-	return s.withCORS(s.mux)
+	return s.withCORS(s.withRateLimit(s.mux))
 }
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
+	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
 	s.mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	s.mux.HandleFunc("GET /api/v1/bounties", s.handleListBounties)
 	s.mux.HandleFunc("GET /api/v1/bounties/search", s.handleSearchBounties)
@@ -79,6 +97,59 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, stats)
 }
 
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	stats, err := s.store.GetStats(r.Context())
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to load stats for metrics")
+		return
+	}
+	var snap indexer.MetricsSnapshot
+	if s.metrics != nil {
+		snap = s.metrics.Snapshot()
+	}
+
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprintf(w,
+		"# TYPE labquorum_bounties_total gauge\n"+
+			"labquorum_bounties_total %d\n"+
+			"# TYPE labquorum_bounties_open gauge\n"+
+			"labquorum_bounties_open %d\n"+
+			"# TYPE labquorum_bounties_finalized gauge\n"+
+			"labquorum_bounties_finalized %d\n"+
+			"# TYPE labquorum_certificates_total gauge\n"+
+			"labquorum_certificates_total %d\n"+
+			"# TYPE labquorum_reviewers_active gauge\n"+
+			"labquorum_reviewers_active %d\n"+
+			"# TYPE labquorum_escrowed_stroops gauge\n"+
+			"labquorum_escrowed_stroops %d\n"+
+			"# TYPE labquorum_paid_out_stroops gauge\n"+
+			"labquorum_paid_out_stroops %d\n"+
+			"# TYPE labquorum_last_ledger gauge\n"+
+			"labquorum_last_ledger %d\n"+
+			"# TYPE labquorum_indexer_sync_runs_total counter\n"+
+			"labquorum_indexer_sync_runs_total %d\n"+
+			"# TYPE labquorum_indexer_sync_errors_total counter\n"+
+			"labquorum_indexer_sync_errors_total %d\n"+
+			"# TYPE labquorum_indexer_events_indexed_total counter\n"+
+			"labquorum_indexer_events_indexed_total %d\n"+
+			"# TYPE labquorum_indexer_last_sync_timestamp_seconds gauge\n"+
+			"labquorum_indexer_last_sync_timestamp_seconds %d\n",
+		stats.TotalBounties,
+		stats.OpenBounties,
+		stats.FinalizedBounties,
+		stats.TotalCertificates,
+		stats.ActiveReviewers,
+		stats.TotalEscrowed,
+		stats.TotalPaidOut,
+		stats.LastLedger,
+		snap.SyncRuns,
+		snap.SyncErrors,
+		snap.EventsIndexed,
+		snap.LastSyncUnix,
+	)
+}
+
 func parsePagination(r *http.Request) (offset int, limit int) {
 	limit = 20
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -116,11 +187,20 @@ func (s *Server) writePaginatedBounties(w http.ResponseWriter, r *http.Request, 
 	}
 	offset, limit := parsePagination(r)
 	page, total := paginateSlice(bounties, offset, limit)
+	w.Header().Set("X-Total-Count", strconv.Itoa(total))
 	payload := map[string]any{
 		"bounties": page,
 		"total":    total,
 		"limit":    limit,
 		"offset":   offset,
+	}
+	if offset+len(page) < total {
+		nextOffset := offset + limit
+		payload["next_offset"] = nextOffset
+		q := r.URL.Query()
+		q.Set("offset", strconv.Itoa(nextOffset))
+		q.Set("limit", strconv.Itoa(limit))
+		w.Header().Set("Link", fmt.Sprintf(`<%s?%s>; rel="next"`, r.URL.Path, q.Encode()))
 	}
 	if query != "" {
 		payload["query"] = query
@@ -383,6 +463,20 @@ func (s *Server) writeJSON(w http.ResponseWriter, status int, payload any) {
 
 func (s *Server) writeError(w http.ResponseWriter, status int, msg string) {
 	s.writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func (s *Server) withRateLimit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && s.limiter != nil {
+			allowed, retry := s.limiter.allow(clientIP(r), time.Now())
+			if !allowed {
+				w.Header().Set("Retry-After", strconv.Itoa(retry))
+				s.writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) withCORS(next http.Handler) http.Handler {
