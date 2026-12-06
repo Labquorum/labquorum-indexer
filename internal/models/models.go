@@ -1,0 +1,89 @@
+package models
+
+import "time"
+
+type Reviewer struct {
+	Address           string `json:"address"`
+	Domain            string `json:"domain"`
+	AffiliationHash   string `json:"affiliation_hash"`
+	Active            bool   `json:"active"`
+	VerdictsSubmitted int64  `json:"verdicts_submitted"`
+	QuorumAgreements  int64  `json:"quorum_agreements"`
+	RegisteredAt      int64  `json:"registered_at"`
+}
+
+type Bounty struct {
+	ID                int64   `json:"id"`
+	Sponsor           string  `json:"sponsor"`
+	Title             string  `json:"title"`
+	ArtifactHash      string  `json:"artifact_hash"`
+	RubricURI         string  `json:"rubric_uri"`
+	Domain            string  `json:"domain"`
+	RewardAmount      int64   `json:"reward_amount"`
+	ReviewerPool      int64   `json:"reviewer_pool"`
+	RequiredQuorum    int32   `json:"required_quorum"`
+	ClaimDeadline     int64   `json:"claim_deadline"`
+	Status            string  `json:"status"`
+	Claimant          *string `json:"claimant,omitempty"`
+	ClaimBondHeld     int64   `json:"claim_bond_held"`
+	ClaimExpiresAt    int64   `json:"claim_expires_at"`
+	ReportHash        *string `json:"report_hash,omitempty"`
+	ReportURI         *string `json:"report_uri,omitempty"`
+	ReviewExpiresAt   int64   `json:"review_expires_at"`
+	ReproducedVotes   int32   `json:"reproduced_votes"`
+	FailedVotes       int32   `json:"failed_votes"`
+	InconclusiveVotes int32   `json:"inconclusive_votes"`
+	FinalOutcome      *string `json:"final_outcome,omitempty"`
+	CertificateID     *int64  `json:"certificate_id,omitempty"`
+	CreatedAt         int64   `json:"created_at"`
+}
+
+type VerdictVote struct {
+	BountyID  int64  `json:"bounty_id"`
+	Reviewer  string `json:"reviewer"`
+	Verdict   string `json:"verdict"`
+	NotesHash string `json:"notes_hash"`
+	CastAt    int64  `json:"cast_at"`
+}
+
+type Certificate struct {
+	CertID       int64  `json:"cert_id"`
+	BountyID     int64  `json:"bounty_id"`
+	ArtifactHash string `json:"artifact_hash"`
+	TargetURI    string `json:"target_uri"`
+	ReportHash   string `json:"report_hash"`
+	ReportURI    string `json:"report_uri"`
+	Domain       string `json:"domain"`
+	Replicator   string `json:"replicator"`
+	Outcome      string `json:"outcome"`
+	QuorumVotes  int32  `json:"quorum_votes"`
+	IssuedAt     int64  `json:"issued_at"`
+	Disputed     bool   `json:"disputed"`
+}
+
+type BountyMetadata struct {
+	ArtifactHash      string    `json:"artifact_hash"`
+	DOI               string    `json:"doi"`
+	RepoURL           string    `json:"repo_url"`
+	Summary           string    `json:"summary"`
+	ReproductionSteps string    `json:"reproduction_steps"`
+	CreatedAt         time.Time `json:"created_at"`
+}
+
+type BountyDetail struct {
+	Bounty      Bounty          `json:"bounty"`
+	Votes       []VerdictVote   `json:"votes"`
+	Certificate *Certificate    `json:"certificate,omitempty"`
+	Metadata    *BountyMetadata `json:"metadata,omitempty"`
+}
+
+type ProtocolStats struct {
+	TotalBounties     int64 `json:"total_bounties"`
+	OpenBounties      int64 `json:"open_bounties"`
+	FinalizedBounties int64 `json:"finalized_bounties"`
+	TotalCertificates int64 `json:"total_certificates"`
+	ActiveReviewers   int64 `json:"active_reviewers"`
+	TotalEscrowed     int64 `json:"total_escrowed"`
+	TotalPaidOut      int64 `json:"total_paid_out"`
+	LastLedger        int64 `json:"last_ledger"`
+}
