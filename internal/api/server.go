@@ -65,6 +65,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
 	s.mux.HandleFunc("GET /openapi.yaml", s.handleOpenAPISpec)
+	s.mux.HandleFunc("GET /docs", s.handleAPIDocs)
 	s.mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	s.mux.HandleFunc("GET /api/v1/bounties", s.handleListBounties)
 	s.mux.HandleFunc("GET /api/v1/bounties/search", s.handleSearchBounties)
@@ -427,6 +428,12 @@ func (s *Server) handleOpenAPISpec(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(docs.OpenAPISpecYAML)
+}
+
+func (s *Server) handleAPIDocs(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(docs.APIDocsHTML)
 }
 
 func (s *Server) handleGetCertificate(w http.ResponseWriter, r *http.Request) {

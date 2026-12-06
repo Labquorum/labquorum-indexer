@@ -290,6 +290,16 @@ func TestPOSTRateLimiter(t *testing.T) {
 		t.Fatalf("unexpected openapi spec header: %s", string(specBody))
 	}
 
+	docsResp, err := http.Get(ts.URL + "/docs")
+	if err != nil || docsResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /docs failed: %v", err)
+	}
+	docsBody, _ := io.ReadAll(docsResp.Body)
+	docsResp.Body.Close()
+	if !strings.Contains(string(docsBody), `data-url="/openapi.yaml"`) {
+		t.Fatalf("expected /docs to point at /openapi.yaml: %s", string(docsBody))
+	}
+
 	_ = st.UpsertCertificate(context.Background(), models.Certificate{
 		CertID:       1,
 		BountyID:     1,
