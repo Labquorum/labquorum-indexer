@@ -45,6 +45,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/bounties/{id}", s.handleGetBounty)
 	s.mux.HandleFunc("POST /api/v1/bounties/metadata", s.handleUpsertMetadata)
 	s.mux.HandleFunc("GET /api/v1/certificates", s.handleListCertificates)
+	s.mux.HandleFunc("GET /api/v1/certificates/feed.json", s.handleCertificatesFeed)
 	s.mux.HandleFunc("GET /api/v1/certificates/{id}", s.handleGetCertificate)
 	s.mux.HandleFunc("GET /api/v1/certificates/by-artifact/{hash}", s.handleCertsByArtifact)
 	s.mux.HandleFunc("GET /api/v1/reviewers", s.handleListReviewers)
@@ -76,6 +77,37 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, stats)
 }
 
+func parsePagination(r *http.Request) (offset int, limit int) {
+	limit = 20
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			if n > 100 {
+				limit = 100
+			} else {
+				limit = n
+			}
+		}
+	}
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			offset = n
+		}
+	}
+	return offset, limit
+}
+
+func paginateSlice[T any](items []T, offset, limit int) ([]T, int) {
+	total := len(items)
+	if offset >= total {
+		return []T{}, total
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	return items[offset:end], total
+}
+
 func (s *Server) handleListBounties(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	bounties, err := s.store.ListBounties(r.Context(), store.BountyFilter{
@@ -91,7 +123,14 @@ func (s *Server) handleListBounties(w http.ResponseWriter, r *http.Request) {
 	if bounties == nil {
 		bounties = []models.Bounty{}
 	}
-	s.writeJSON(w, http.StatusOK, map[string]any{"bounties": bounties})
+	offset, limit := parsePagination(r)
+	page, total := paginateSlice(bounties, offset, limit)
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"bounties": page,
+		"total":    total,
+		"limit":    limit,
+		"offset":   offset,
+	})
 }
 
 func (s *Server) handleGetBounty(w http.ResponseWriter, r *http.Request) {
@@ -183,7 +222,28 @@ func (s *Server) handleListCertificates(w http.ResponseWriter, r *http.Request) 
 	if certs == nil {
 		certs = []models.Certificate{}
 	}
-	s.writeJSON(w, http.StatusOK, map[string]any{"certificates": certs})
+	offset, limit := parsePagination(r)
+	page, total := paginateSlice(certs, offset, limit)
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"certificates": page,
+		"total":        total,
+		"limit":        limit,
+		"offset":       offset,
+	})
+}
+
+func (s *Server) handleCertificatesFeed(w http.ResponseWriter, r *http.Request) {
+	certs, err := s.store.ListCertificates(r.Context(), "")
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to load certificate feed")
+		return
+	}
+	page, _ := paginateSlice(certs, 0, 50)
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"version": "https://jsonfeed.org/version/1.1",
+		"title":   "LabQuorum Replication Certificates",
+		"items":   page,
+	})
 }
 
 func (s *Server) handleGetCertificate(w http.ResponseWriter, r *http.Request) {

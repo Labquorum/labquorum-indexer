@@ -77,4 +77,31 @@ func TestAPIRoutes(t *testing.T) {
 	if detail.Metadata == nil || detail.Metadata.DOI != "10.1145/12345" {
 		t.Fatalf("missing attached metadata: %+v", detail.Metadata)
 	}
+
+	_ = st.UpsertCertificate(ctx, models.Certificate{
+		CertID:       1,
+		BountyID:     1,
+		ArtifactHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Domain:       "CS_SYS",
+		Replicator:   "GREP1",
+		Outcome:      "Reproduced",
+		QuorumVotes:  2,
+	})
+	fResp, err := http.Get(ts.URL + "/api/v1/certificates/feed.json")
+	if err != nil {
+		t.Fatalf("GET feed.json: %v", err)
+	}
+	defer fResp.Body.Close()
+	if fResp.StatusCode != http.StatusOK {
+		t.Fatalf("feed status %d", fResp.StatusCode)
+	}
+	var feed struct {
+		Items []models.Certificate `json:"items"`
+	}
+	if err := json.NewDecoder(fResp.Body).Decode(&feed); err != nil {
+		t.Fatalf("decode feed: %v", err)
+	}
+	if len(feed.Items) != 1 || feed.Items[0].CertID != 1 {
+		t.Fatalf("unexpected feed items: %+v", feed.Items)
+	}
 }
