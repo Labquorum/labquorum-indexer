@@ -1,0 +1,19 @@
+name: Feature / Wave Task
+description: Propose an improvement or scoped Stellar Wave task
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      value: |
+        - [ ] Implementation complete
+        - [ ] Unit tests added
+    validations:
+      required: true

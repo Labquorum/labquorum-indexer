@@ -104,4 +104,44 @@ func TestAPIRoutes(t *testing.T) {
 	if len(feed.Items) != 1 || feed.Items[0].CertID != 1 {
 		t.Fatalf("unexpected feed items: %+v", feed.Items)
 	}
+
+	// Verify pagination, artifact verification, reviewers, and health endpoints
+	hResp, err := http.Get(ts.URL + "/health")
+	if err != nil || hResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /health failed: %v", err)
+	}
+	hResp.Body.Close()
+
+	bListResp, err := http.Get(ts.URL + "/api/v1/bounties?limit=1&offset=0")
+	if err != nil || bListResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/bounties failed: %v", err)
+	}
+	var bList struct {
+		Bounties []models.Bounty `json:"bounties"`
+		Total    int             `json:"total"`
+	}
+	_ = json.NewDecoder(bListResp.Body).Decode(&bList)
+	bListResp.Body.Close()
+	if bList.Total != 1 || len(bList.Bounties) != 1 {
+		t.Fatalf("unexpected bounty list: %+v", bList)
+	}
+
+	vResp, err := http.Post(ts.URL+"/api/v1/verify-artifact", "application/json", bytes.NewBufferString(`{"content":"raft-spec"}`))
+	if err != nil || vResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/v1/verify-artifact failed: %v", err)
+	}
+	var vOut struct {
+		SHA256 string `json:"sha256"`
+	}
+	_ = json.NewDecoder(vResp.Body).Decode(&vOut)
+	vResp.Body.Close()
+	if len(vOut.SHA256) != 64 {
+		t.Fatalf("expected 64-char sha256, got %q", vOut.SHA256)
+	}
+
+	rResp, err := http.Get(ts.URL + "/api/v1/reviewers?domain=CS_SYS&active=true")
+	if err != nil || rResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/reviewers failed: %v", err)
+	}
+	rResp.Body.Close()
 }

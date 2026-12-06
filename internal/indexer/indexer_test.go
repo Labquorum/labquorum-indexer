@@ -2,8 +2,11 @@ package indexer
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -164,5 +167,109 @@ func TestDecodeBountyScVal(t *testing.T) {
 	}
 	if b.ID != 7 || b.Title != "Hydrated Title" || b.RubricURI != "ipfs://rubric7" || b.FinalOutcome != nil {
 		t.Fatalf("unexpected decoded bounty: %+v", b)
+	}
+}
+
+func vecv(vals ...xdr.ScVal) xdr.ScVal {
+	v := xdr.ScVec(vals)
+	pv := &v
+	return xdr.ScVal{Type: xdr.ScValTypeScvVec, Vec: &pv}
+}
+
+func TestHydrateAndSyncWithMockRPC(t *testing.T) {
+	hash := make([]byte, 32)
+	hash[0] = 0x77
+
+	bountySC := mapv(
+		xdr.ScMapEntry{Key: sym("id"), Val: u64v(1)},
+		xdr.ScMapEntry{Key: sym("sponsor"), Val: strv("GSPONSOR")},
+		xdr.ScMapEntry{Key: sym("title"), Val: strv("Mock RPC Bounty")},
+		xdr.ScMapEntry{Key: sym("artifact_hash"), Val: bytesv(hash)},
+		xdr.ScMapEntry{Key: sym("rubric_uri"), Val: strv("ipfs://mock")},
+		xdr.ScMapEntry{Key: sym("domain"), Val: sym("STEM")},
+		xdr.ScMapEntry{Key: sym("reward_amount"), Val: i128v(100_0000000)},
+		xdr.ScMapEntry{Key: sym("reviewer_pool"), Val: i128v(20_0000000)},
+		xdr.ScMapEntry{Key: sym("required_quorum"), Val: u32v(2)},
+		xdr.ScMapEntry{Key: sym("claim_deadline"), Val: u64v(1900000000)},
+		xdr.ScMapEntry{Key: sym("status"), Val: sym("Open")},
+		xdr.ScMapEntry{Key: sym("final_outcome"), Val: sym("Pending")},
+	)
+
+	bountyCountB64, _ := xdr.MarshalBase64(u64v(1))
+	bountyPageB64, _ := xdr.MarshalBase64(vecv(bountySC))
+	emptyVecB64, _ := xdr.MarshalBase64(vecv())
+	zeroCountB64, _ := xdr.MarshalBase64(u64v(0))
+
+	simCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		switch req.Method {
+		case "simulateTransaction":
+			simCalls++
+			var resXDR string
+			switch simCalls {
+			case 1:
+				resXDR = bountyCountB64
+			case 2:
+				resXDR = bountyPageB64
+			case 3:
+				resXDR = emptyVecB64
+			default:
+				resXDR = zeroCountB64
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      1,
+				"result": map[string]any{
+					"results": []map[string]string{{"xdr": resXDR}},
+				},
+			})
+		case "getLatestLedger":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      1,
+				"result":  map[string]any{"sequence": 1000},
+			})
+		case "getEvents":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      1,
+				"result": map[string]any{
+					"latestLedger": 1005,
+					"events":       []any{},
+				},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	st := store.NewMemoryStore()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	escrowID := "CDOM3BBCQ3PAODJLF77S4D2VUCYPWKS5LJ47ERNH7CB65KX7RHZZNNLT"
+	repID := "CDAP3W3VQTTBBPE5VIS3POKPBPHALF26KYJUPCCBPRNXBLQHT5GHHFDV"
+	idx := New(soroban.NewRPCClient(srv.URL), st, []string{escrowID, repID}, 0, time.Second, logger)
+	idx.SetContracts(escrowID, repID)
+
+	ctx := context.Background()
+	idx.HydrateFromChain(ctx)
+
+	b, err := st.GetBounty(ctx, 1)
+	if err != nil {
+		t.Fatalf("expected hydrated bounty #1: %v", err)
+	}
+	if b.Title != "Mock RPC Bounty" || b.Domain != "STEM" {
+		t.Fatalf("unexpected hydrated bounty: %+v", b)
+	}
+
+	if err := idx.SyncOnce(ctx); err != nil {
+		t.Fatalf("SyncOnce: %v", err)
+	}
+	lastLedger, _ := st.GetLastLedger(ctx)
+	if lastLedger != 1005 {
+		t.Fatalf("expected last_ledger 1005, got %d", lastLedger)
 	}
 }
