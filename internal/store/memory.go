@@ -1,0 +1,250 @@
+package store
+
+import (
+	"context"
+	"sort"
+	"sync"
+
+	"github.com/smog123/labquorum-indexer/internal/models"
+)
+
+type MemoryStore struct {
+	mu           sync.RWMutex
+	lastLedger   int64
+	reviewers    map[string]models.Reviewer
+	bounties     map[int64]models.Bounty
+	votes        map[int64]map[string]models.VerdictVote
+	certificates map[int64]models.Certificate
+	metadata     map[string]models.BountyMetadata
+}
+
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{
+		reviewers:    make(map[string]models.Reviewer),
+		bounties:     make(map[int64]models.Bounty),
+		votes:        make(map[int64]map[string]models.VerdictVote),
+		certificates: make(map[int64]models.Certificate),
+		metadata:     make(map[string]models.BountyMetadata),
+	}
+}
+
+func (m *MemoryStore) GetLastLedger(_ context.Context) (int64, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.lastLedger, nil
+}
+
+func (m *MemoryStore) SetLastLedger(_ context.Context, ledger int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ledger > m.lastLedger {
+		m.lastLedger = ledger
+	}
+	return nil
+}
+
+func (m *MemoryStore) UpsertReviewer(_ context.Context, r models.Reviewer) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reviewers[r.Address] = r
+	return nil
+}
+
+func (m *MemoryStore) SetReviewerStatus(_ context.Context, address string, active bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.reviewers[address]
+	if !ok {
+		return ErrNotFound
+	}
+	r.Active = active
+	m.reviewers[address] = r
+	return nil
+}
+
+func (m *MemoryStore) GetReviewer(_ context.Context, address string) (*models.Reviewer, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	r, ok := m.reviewers[address]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := r
+	return &cp, nil
+}
+
+func (m *MemoryStore) ListReviewers(_ context.Context, domain string, activeOnly bool) ([]models.Reviewer, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]models.Reviewer, 0, len(m.reviewers))
+	for _, r := range m.reviewers {
+		if activeOnly && !r.Active {
+			continue
+		}
+		if domain != "" && r.Domain != domain && r.Domain != "ALL" {
+			continue
+		}
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Address < out[j].Address })
+	return out, nil
+}
+
+func (m *MemoryStore) UpsertBounty(_ context.Context, b models.Bounty) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.bounties[b.ID] = b
+	return nil
+}
+
+func (m *MemoryStore) GetBounty(_ context.Context, id int64) (*models.Bounty, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	b, ok := m.bounties[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := b
+	return &cp, nil
+}
+
+func (m *MemoryStore) ListBounties(_ context.Context, filter BountyFilter) ([]models.Bounty, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]models.Bounty, 0, len(m.bounties))
+	for _, b := range m.bounties {
+		if filter.Status != "" && b.Status != filter.Status {
+			continue
+		}
+		if filter.Domain != "" && b.Domain != filter.Domain {
+			continue
+		}
+		if filter.Sponsor != "" && b.Sponsor != filter.Sponsor {
+			continue
+		}
+		if filter.Claimant != "" && (b.Claimant == nil || *b.Claimant != filter.Claimant) {
+			continue
+		}
+		out = append(out, b)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	return out, nil
+}
+
+func (m *MemoryStore) UpsertVote(_ context.Context, v models.VerdictVote) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.votes[v.BountyID] == nil {
+		m.votes[v.BountyID] = make(map[string]models.VerdictVote)
+	}
+	m.votes[v.BountyID][v.Reviewer] = v
+	return nil
+}
+
+func (m *MemoryStore) ClearVotes(_ context.Context, bountyID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.votes, bountyID)
+	return nil
+}
+
+func (m *MemoryStore) GetVotes(_ context.Context, bountyID int64) ([]models.VerdictVote, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	byRev := m.votes[bountyID]
+	out := make([]models.VerdictVote, 0, len(byRev))
+	for _, v := range byRev {
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CastAt < out[j].CastAt })
+	return out, nil
+}
+
+func (m *MemoryStore) UpsertCertificate(_ context.Context, c models.Certificate) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.certificates[c.CertID] = c
+	return nil
+}
+
+func (m *MemoryStore) SetCertificateDisputed(_ context.Context, certID int64, disputed bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.certificates[certID]
+	if !ok {
+		return ErrNotFound
+	}
+	c.Disputed = disputed
+	m.certificates[certID] = c
+	return nil
+}
+
+func (m *MemoryStore) GetCertificate(_ context.Context, certID int64) (*models.Certificate, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	c, ok := m.certificates[certID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := c
+	return &cp, nil
+}
+
+func (m *MemoryStore) ListCertificates(_ context.Context, artifactHash string) ([]models.Certificate, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]models.Certificate, 0, len(m.certificates))
+	for _, c := range m.certificates {
+		if artifactHash != "" && c.ArtifactHash != artifactHash {
+			continue
+		}
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CertID > out[j].CertID })
+	return out, nil
+}
+
+func (m *MemoryStore) UpsertMetadata(_ context.Context, meta models.BountyMetadata) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.metadata[meta.ArtifactHash] = meta
+	return nil
+}
+
+func (m *MemoryStore) GetMetadata(_ context.Context, artifactHash string) (*models.BountyMetadata, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	meta, ok := m.metadata[artifactHash]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := meta
+	return &cp, nil
+}
+
+func (m *MemoryStore) GetStats(_ context.Context) (models.ProtocolStats, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var stats models.ProtocolStats
+	stats.LastLedger = m.lastLedger
+	stats.TotalBounties = int64(len(m.bounties))
+	stats.TotalCertificates = int64(len(m.certificates))
+	for _, b := range m.bounties {
+		switch b.Status {
+		case "Open", "Claimed", "Submitted":
+			if b.Status == "Open" {
+				stats.OpenBounties++
+			}
+			stats.TotalEscrowed += b.RewardAmount + b.ReviewerPool + b.ClaimBondHeld
+		case "Finalized":
+			stats.FinalizedBounties++
+			stats.TotalPaidOut += b.RewardAmount + b.ReviewerPool
+		}
+	}
+	for _, r := range m.reviewers {
+		if r.Active {
+			stats.ActiveReviewers++
+		}
+	}
+	return stats, nil
+}

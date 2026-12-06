@@ -1,0 +1,431 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/smog123/labquorum-indexer/internal/models"
+)
+
+type PostgresStore struct {
+	pool *pgxpool.Pool
+}
+
+func NewPostgresStore(ctx context.Context, databaseURL string) (*PostgresStore, error) {
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("connect postgres: %w", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("ping postgres: %w", err)
+	}
+	return &PostgresStore{pool: pool}, nil
+}
+
+func (p *PostgresStore) Close() {
+	p.pool.Close()
+}
+
+func (p *PostgresStore) Migrate(ctx context.Context, sqlText string) error {
+	_, err := p.pool.Exec(ctx, sqlText)
+	if err != nil {
+		return fmt.Errorf("run migrations: %w", err)
+	}
+	return nil
+}
+
+func (p *PostgresStore) GetLastLedger(ctx context.Context) (int64, error) {
+	var ledger int64
+	err := p.pool.QueryRow(ctx, `SELECT last_ledger FROM indexer_state WHERE id = 1`).Scan(&ledger)
+	if err != nil {
+		return 0, fmt.Errorf("get last ledger: %w", err)
+	}
+	return ledger, nil
+}
+
+func (p *PostgresStore) SetLastLedger(ctx context.Context, ledger int64) error {
+	_, err := p.pool.Exec(ctx, `
+		UPDATE indexer_state
+		SET last_ledger = GREATEST(last_ledger, $1), updated_at = NOW()
+		WHERE id = 1`, ledger)
+	if err != nil {
+		return fmt.Errorf("set last ledger: %w", err)
+	}
+	return nil
+}
+
+func (p *PostgresStore) UpsertReviewer(ctx context.Context, r models.Reviewer) error {
+	_, err := p.pool.Exec(ctx, `
+		INSERT INTO reviewers (address, domain, affiliation_hash, active, verdicts_submitted, quorum_agreements, registered_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+		ON CONFLICT (address) DO UPDATE SET
+			domain = EXCLUDED.domain,
+			affiliation_hash = EXCLUDED.affiliation_hash,
+			active = EXCLUDED.active,
+			verdicts_submitted = EXCLUDED.verdicts_submitted,
+			quorum_agreements = EXCLUDED.quorum_agreements,
+			registered_at = CASE WHEN reviewers.registered_at = 0 THEN EXCLUDED.registered_at ELSE reviewers.registered_at END,
+			updated_at = NOW()`,
+		r.Address, r.Domain, r.AffiliationHash, r.Active, r.VerdictsSubmitted, r.QuorumAgreements, r.RegisteredAt)
+	if err != nil {
+		return fmt.Errorf("upsert reviewer: %w", err)
+	}
+	return nil
+}
+
+func (p *PostgresStore) SetReviewerStatus(ctx context.Context, address string, active bool) error {
+	tag, err := p.pool.Exec(ctx, `UPDATE reviewers SET active = $2, updated_at = NOW() WHERE address = $1`, address, active)
+	if err != nil {
+		return fmt.Errorf("set reviewer status: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (p *PostgresStore) GetReviewer(ctx context.Context, address string) (*models.Reviewer, error) {
+	var r models.Reviewer
+	err := p.pool.QueryRow(ctx, `
+		SELECT address, domain, affiliation_hash, active, verdicts_submitted, quorum_agreements, registered_at
+		FROM reviewers WHERE address = $1`, address).Scan(
+		&r.Address, &r.Domain, &r.AffiliationHash, &r.Active, &r.VerdictsSubmitted, &r.QuorumAgreements, &r.RegisteredAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get reviewer: %w", err)
+	}
+	return &r, nil
+}
+
+func (p *PostgresStore) ListReviewers(ctx context.Context, domain string, activeOnly bool) ([]models.Reviewer, error) {
+	var clauses []string
+	var args []any
+	if activeOnly {
+		clauses = append(clauses, "active = TRUE")
+	}
+	if domain != "" {
+		args = append(args, domain)
+		clauses = append(clauses, fmt.Sprintf("(domain = $%d OR domain = 'ALL')", len(args)))
+	}
+	query := `SELECT address, domain, affiliation_hash, active, verdicts_submitted, quorum_agreements, registered_at FROM reviewers`
+	if len(clauses) > 0 {
+		query += " WHERE " + strings.Join(clauses, " AND ")
+	}
+	query += " ORDER BY address ASC"
+
+	rows, err := p.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list reviewers: %w", err)
+	}
+	defer rows.Close()
+
+	var out []models.Reviewer
+	for rows.Next() {
+		var r models.Reviewer
+		if err := rows.Scan(&r.Address, &r.Domain, &r.AffiliationHash, &r.Active, &r.VerdictsSubmitted, &r.QuorumAgreements, &r.RegisteredAt); err != nil {
+			return nil, fmt.Errorf("scan reviewer: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (p *PostgresStore) UpsertBounty(ctx context.Context, b models.Bounty) error {
+	_, err := p.pool.Exec(ctx, `
+		INSERT INTO bounties (
+			id, sponsor, title, artifact_hash, rubric_uri, domain, reward_amount, reviewer_pool,
+			required_quorum, claim_deadline, status, claimant, claim_bond_held, claim_expires_at,
+			report_hash, report_uri, review_expires_at, reproduced_votes, failed_votes,
+			inconclusive_votes, final_outcome, certificate_id, created_at, updated_at
+		) VALUES (
+			$1, $2, $3, $4, $5, $6, $7, $8,
+			$9, $10, $11, $12, $13, $14,
+			$15, $16, $17, $18, $19,
+			$20, $21, $22, $23, NOW()
+		)
+		ON CONFLICT (id) DO UPDATE SET
+			title = CASE WHEN EXCLUDED.title <> '' THEN EXCLUDED.title ELSE bounties.title END,
+			rubric_uri = CASE WHEN EXCLUDED.rubric_uri <> '' THEN EXCLUDED.rubric_uri ELSE bounties.rubric_uri END,
+			reward_amount = EXCLUDED.reward_amount,
+			reviewer_pool = EXCLUDED.reviewer_pool,
+			status = EXCLUDED.status,
+			claimant = EXCLUDED.claimant,
+			claim_bond_held = EXCLUDED.claim_bond_held,
+			claim_expires_at = EXCLUDED.claim_expires_at,
+			report_hash = EXCLUDED.report_hash,
+			report_uri = EXCLUDED.report_uri,
+			review_expires_at = EXCLUDED.review_expires_at,
+			reproduced_votes = EXCLUDED.reproduced_votes,
+			failed_votes = EXCLUDED.failed_votes,
+			inconclusive_votes = EXCLUDED.inconclusive_votes,
+			final_outcome = EXCLUDED.final_outcome,
+			certificate_id = EXCLUDED.certificate_id,
+			updated_at = NOW()`,
+		b.ID, b.Sponsor, b.Title, b.ArtifactHash, b.RubricURI, b.Domain, b.RewardAmount, b.ReviewerPool,
+		b.RequiredQuorum, b.ClaimDeadline, b.Status, b.Claimant, b.ClaimBondHeld, b.ClaimExpiresAt,
+		b.ReportHash, b.ReportURI, b.ReviewExpiresAt, b.ReproducedVotes, b.FailedVotes,
+		b.InconclusiveVotes, b.FinalOutcome, b.CertificateID, b.CreatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("upsert bounty: %w", err)
+	}
+	return nil
+}
+
+func (p *PostgresStore) GetBounty(ctx context.Context, id int64) (*models.Bounty, error) {
+	var b models.Bounty
+	err := p.pool.QueryRow(ctx, `
+		SELECT id, sponsor, title, artifact_hash, rubric_uri, domain, reward_amount, reviewer_pool,
+			required_quorum, claim_deadline, status, claimant, claim_bond_held, claim_expires_at,
+			report_hash, report_uri, review_expires_at, reproduced_votes, failed_votes,
+			inconclusive_votes, final_outcome, certificate_id, created_at
+		FROM bounties WHERE id = $1`, id).Scan(
+		&b.ID, &b.Sponsor, &b.Title, &b.ArtifactHash, &b.RubricURI, &b.Domain, &b.RewardAmount, &b.ReviewerPool,
+		&b.RequiredQuorum, &b.ClaimDeadline, &b.Status, &b.Claimant, &b.ClaimBondHeld, &b.ClaimExpiresAt,
+		&b.ReportHash, &b.ReportURI, &b.ReviewExpiresAt, &b.ReproducedVotes, &b.FailedVotes,
+		&b.InconclusiveVotes, &b.FinalOutcome, &b.CertificateID, &b.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get bounty: %w", err)
+	}
+	return &b, nil
+}
+
+func (p *PostgresStore) ListBounties(ctx context.Context, filter BountyFilter) ([]models.Bounty, error) {
+	var clauses []string
+	var args []any
+	addClause := func(col, val string) {
+		if val == "" {
+			return
+		}
+		args = append(args, val)
+		clauses = append(clauses, fmt.Sprintf("%s = $%d", col, len(args)))
+	}
+	addClause("status", filter.Status)
+	addClause("domain", filter.Domain)
+	addClause("sponsor", filter.Sponsor)
+	addClause("claimant", filter.Claimant)
+
+	query := `SELECT id, sponsor, title, artifact_hash, rubric_uri, domain, reward_amount, reviewer_pool,
+		required_quorum, claim_deadline, status, claimant, claim_bond_held, claim_expires_at,
+		report_hash, report_uri, review_expires_at, reproduced_votes, failed_votes,
+		inconclusive_votes, final_outcome, certificate_id, created_at FROM bounties`
+	if len(clauses) > 0 {
+		query += " WHERE " + strings.Join(clauses, " AND ")
+	}
+	query += " ORDER BY id DESC"
+
+	rows, err := p.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list bounties: %w", err)
+	}
+	defer rows.Close()
+
+	var out []models.Bounty
+	for rows.Next() {
+		var b models.Bounty
+		if err := rows.Scan(
+			&b.ID, &b.Sponsor, &b.Title, &b.ArtifactHash, &b.RubricURI, &b.Domain, &b.RewardAmount, &b.ReviewerPool,
+			&b.RequiredQuorum, &b.ClaimDeadline, &b.Status, &b.Claimant, &b.ClaimBondHeld, &b.ClaimExpiresAt,
+			&b.ReportHash, &b.ReportURI, &b.ReviewExpiresAt, &b.ReproducedVotes, &b.FailedVotes,
+			&b.InconclusiveVotes, &b.FinalOutcome, &b.CertificateID, &b.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan bounty: %w", err)
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (p *PostgresStore) UpsertVote(ctx context.Context, v models.VerdictVote) error {
+	_, err := p.pool.Exec(ctx, `
+		INSERT INTO verdict_votes (bounty_id, reviewer, verdict, notes_hash, cast_at)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (bounty_id, reviewer) DO UPDATE SET
+			verdict = EXCLUDED.verdict,
+			notes_hash = EXCLUDED.notes_hash,
+			cast_at = EXCLUDED.cast_at`,
+		v.BountyID, v.Reviewer, v.Verdict, v.NotesHash, v.CastAt)
+	if err != nil {
+		return fmt.Errorf("upsert vote: %w", err)
+	}
+	return nil
+}
+
+func (p *PostgresStore) ClearVotes(ctx context.Context, bountyID int64) error {
+	_, err := p.pool.Exec(ctx, `DELETE FROM verdict_votes WHERE bounty_id = $1`, bountyID)
+	if err != nil {
+		return fmt.Errorf("clear votes: %w", err)
+	}
+	return nil
+}
+
+func (p *PostgresStore) GetVotes(ctx context.Context, bountyID int64) ([]models.VerdictVote, error) {
+	rows, err := p.pool.Query(ctx, `
+		SELECT bounty_id, reviewer, verdict, notes_hash, cast_at
+		FROM verdict_votes WHERE bounty_id = $1 ORDER BY cast_at ASC`, bountyID)
+	if err != nil {
+		return nil, fmt.Errorf("get votes: %w", err)
+	}
+	defer rows.Close()
+
+	var out []models.VerdictVote
+	for rows.Next() {
+		var v models.VerdictVote
+		if err := rows.Scan(&v.BountyID, &v.Reviewer, &v.Verdict, &v.NotesHash, &v.CastAt); err != nil {
+			return nil, fmt.Errorf("scan vote: %w", err)
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (p *PostgresStore) UpsertCertificate(ctx context.Context, c models.Certificate) error {
+	_, err := p.pool.Exec(ctx, `
+		INSERT INTO certificates (
+			cert_id, bounty_id, artifact_hash, target_uri, report_hash, report_uri,
+			domain, replicator, outcome, quorum_votes, issued_at, disputed
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		ON CONFLICT (cert_id) DO UPDATE SET
+			disputed = EXCLUDED.disputed,
+			target_uri = CASE WHEN EXCLUDED.target_uri <> '' THEN EXCLUDED.target_uri ELSE certificates.target_uri END,
+			report_hash = CASE WHEN EXCLUDED.report_hash <> '' THEN EXCLUDED.report_hash ELSE certificates.report_hash END,
+			report_uri = CASE WHEN EXCLUDED.report_uri <> '' THEN EXCLUDED.report_uri ELSE certificates.report_uri END`,
+		c.CertID, c.BountyID, c.ArtifactHash, c.TargetURI, c.ReportHash, c.ReportURI,
+		c.Domain, c.Replicator, c.Outcome, c.QuorumVotes, c.IssuedAt, c.Disputed)
+	if err != nil {
+		return fmt.Errorf("upsert certificate: %w", err)
+	}
+	return nil
+}
+
+func (p *PostgresStore) SetCertificateDisputed(ctx context.Context, certID int64, disputed bool) error {
+	tag, err := p.pool.Exec(ctx, `UPDATE certificates SET disputed = $2 WHERE cert_id = $1`, certID, disputed)
+	if err != nil {
+		return fmt.Errorf("set certificate disputed: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (p *PostgresStore) GetCertificate(ctx context.Context, certID int64) (*models.Certificate, error) {
+	var c models.Certificate
+	err := p.pool.QueryRow(ctx, `
+		SELECT cert_id, bounty_id, artifact_hash, target_uri, report_hash, report_uri,
+			domain, replicator, outcome, quorum_votes, issued_at, disputed
+		FROM certificates WHERE cert_id = $1`, certID).Scan(
+		&c.CertID, &c.BountyID, &c.ArtifactHash, &c.TargetURI, &c.ReportHash, &c.ReportURI,
+		&c.Domain, &c.Replicator, &c.Outcome, &c.QuorumVotes, &c.IssuedAt, &c.Disputed,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get certificate: %w", err)
+	}
+	return &c, nil
+}
+
+func (p *PostgresStore) ListCertificates(ctx context.Context, artifactHash string) ([]models.Certificate, error) {
+	query := `SELECT cert_id, bounty_id, artifact_hash, target_uri, report_hash, report_uri,
+		domain, replicator, outcome, quorum_votes, issued_at, disputed FROM certificates`
+	var args []any
+	if artifactHash != "" {
+		args = append(args, artifactHash)
+		query += " WHERE artifact_hash = $1"
+	}
+	query += " ORDER BY cert_id DESC"
+
+	rows, err := p.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list certificates: %w", err)
+	}
+	defer rows.Close()
+
+	var out []models.Certificate
+	for rows.Next() {
+		var c models.Certificate
+		if err := rows.Scan(
+			&c.CertID, &c.BountyID, &c.ArtifactHash, &c.TargetURI, &c.ReportHash, &c.ReportURI,
+			&c.Domain, &c.Replicator, &c.Outcome, &c.QuorumVotes, &c.IssuedAt, &c.Disputed,
+		); err != nil {
+			return nil, fmt.Errorf("scan certificate: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (p *PostgresStore) UpsertMetadata(ctx context.Context, m models.BountyMetadata) error {
+	_, err := p.pool.Exec(ctx, `
+		INSERT INTO bounty_metadata (artifact_hash, doi, repo_url, summary, reproduction_steps)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (artifact_hash) DO UPDATE SET
+			doi = EXCLUDED.doi,
+			repo_url = EXCLUDED.repo_url,
+			summary = EXCLUDED.summary,
+			reproduction_steps = EXCLUDED.reproduction_steps`,
+		m.ArtifactHash, m.DOI, m.RepoURL, m.Summary, m.ReproductionSteps)
+	if err != nil {
+		return fmt.Errorf("upsert metadata: %w", err)
+	}
+	return nil
+}
+
+func (p *PostgresStore) GetMetadata(ctx context.Context, artifactHash string) (*models.BountyMetadata, error) {
+	var m models.BountyMetadata
+	err := p.pool.QueryRow(ctx, `
+		SELECT artifact_hash, doi, repo_url, summary, reproduction_steps, created_at
+		FROM bounty_metadata WHERE artifact_hash = $1`, artifactHash).Scan(
+		&m.ArtifactHash, &m.DOI, &m.RepoURL, &m.Summary, &m.ReproductionSteps, &m.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get metadata: %w", err)
+	}
+	return &m, nil
+}
+
+func (p *PostgresStore) GetStats(ctx context.Context) (models.ProtocolStats, error) {
+	var stats models.ProtocolStats
+	err := p.pool.QueryRow(ctx, `
+		SELECT
+			(SELECT COUNT(*) FROM bounties),
+			(SELECT COUNT(*) FROM bounties WHERE status = 'Open'),
+			(SELECT COUNT(*) FROM bounties WHERE status = 'Finalized'),
+			(SELECT COUNT(*) FROM certificates),
+			(SELECT COUNT(*) FROM reviewers WHERE active = TRUE),
+			(SELECT COALESCE(SUM(reward_amount + reviewer_pool + claim_bond_held), 0) FROM bounties WHERE status IN ('Open','Claimed','Submitted')),
+			(SELECT COALESCE(SUM(reward_amount + reviewer_pool), 0) FROM bounties WHERE status = 'Finalized'),
+			(SELECT last_ledger FROM indexer_state WHERE id = 1)
+	`).Scan(
+		&stats.TotalBounties,
+		&stats.OpenBounties,
+		&stats.FinalizedBounties,
+		&stats.TotalCertificates,
+		&stats.ActiveReviewers,
+		&stats.TotalEscrowed,
+		&stats.TotalPaidOut,
+		&stats.LastLedger,
+	)
+	if err != nil {
+		return stats, fmt.Errorf("get stats: %w", err)
+	}
+	return stats, nil
+}

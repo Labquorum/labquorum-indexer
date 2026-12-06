@@ -1,0 +1,45 @@
+package store
+
+import (
+	"context"
+	"errors"
+
+	"github.com/smog123/labquorum-indexer/internal/models"
+)
+
+var ErrNotFound = errors.New("record not found")
+
+type BountyFilter struct {
+	Status   string
+	Domain   string
+	Sponsor  string
+	Claimant string
+}
+
+type Store interface {
+	GetLastLedger(ctx context.Context) (int64, error)
+	SetLastLedger(ctx context.Context, ledger int64) error
+
+	UpsertReviewer(ctx context.Context, r models.Reviewer) error
+	SetReviewerStatus(ctx context.Context, address string, active bool) error
+	GetReviewer(ctx context.Context, address string) (*models.Reviewer, error)
+	ListReviewers(ctx context.Context, domain string, activeOnly bool) ([]models.Reviewer, error)
+
+	UpsertBounty(ctx context.Context, b models.Bounty) error
+	GetBounty(ctx context.Context, id int64) (*models.Bounty, error)
+	ListBounties(ctx context.Context, filter BountyFilter) ([]models.Bounty, error)
+
+	UpsertVote(ctx context.Context, v models.VerdictVote) error
+	ClearVotes(ctx context.Context, bountyID int64) error
+	GetVotes(ctx context.Context, bountyID int64) ([]models.VerdictVote, error)
+
+	UpsertCertificate(ctx context.Context, c models.Certificate) error
+	SetCertificateDisputed(ctx context.Context, certID int64, disputed bool) error
+	GetCertificate(ctx context.Context, certID int64) (*models.Certificate, error)
+	ListCertificates(ctx context.Context, artifactHash string) ([]models.Certificate, error)
+
+	UpsertMetadata(ctx context.Context, m models.BountyMetadata) error
+	GetMetadata(ctx context.Context, artifactHash string) (*models.BountyMetadata, error)
+
+	GetStats(ctx context.Context) (models.ProtocolStats, error)
+}
