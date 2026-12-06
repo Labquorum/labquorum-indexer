@@ -13,12 +13,14 @@ import (
 )
 
 type Indexer struct {
-	rpc         *soroban.RPCClient
-	store       store.Store
-	contractIDs []string
-	startLedger uint64
-	interval    time.Duration
-	logger      *slog.Logger
+	rpc            *soroban.RPCClient
+	store          store.Store
+	contractIDs    []string
+	escrowContract string
+	repRegContract string
+	startLedger    uint64
+	interval       time.Duration
+	logger         *slog.Logger
 }
 
 func New(
@@ -45,12 +47,85 @@ func New(
 	}
 }
 
+func (idx *Indexer) SetContracts(escrowID, repRegistryID string) {
+	idx.escrowContract = escrowID
+	idx.repRegContract = repRegistryID
+}
+
+func (idx *Indexer) HydrateFromChain(ctx context.Context) {
+	if idx.escrowContract != "" {
+		cntVal, err := idx.rpc.SimulateReadOnly(ctx, idx.escrowContract, "bounty_count")
+		if err == nil {
+			total := soroban.ScValToInt64(cntVal)
+			for offset := int64(0); offset < total; offset += 25 {
+				uOff := xdr.Uint64(offset)
+				uLim := xdr.Uint32(25)
+				pageVal, err := idx.rpc.SimulateReadOnly(
+					ctx,
+					idx.escrowContract,
+					"get_bounties_paginated",
+					xdr.ScVal{Type: xdr.ScValTypeScvU64, U64: &uOff},
+					xdr.ScVal{Type: xdr.ScValTypeScvU32, U32: &uLim},
+				)
+				if err != nil || pageVal.Vec == nil || *pageVal.Vec == nil {
+					break
+				}
+				for _, item := range **pageVal.Vec {
+					b, err := soroban.DecodeBountyScVal(item)
+					if err != nil {
+						continue
+					}
+					if err := idx.store.UpsertBounty(ctx, *b); err != nil {
+						continue
+					}
+					uID := xdr.Uint64(b.ID)
+					if votesVal, err := idx.rpc.SimulateReadOnly(ctx, idx.escrowContract, "get_votes", xdr.ScVal{Type: xdr.ScValTypeScvU64, U64: &uID}); err == nil && votesVal.Vec != nil && *votesVal.Vec != nil {
+						for _, vItem := range **votesVal.Vec {
+							if v, err := soroban.DecodeVoteScVal(b.ID, vItem); err == nil {
+								_ = idx.store.UpsertVote(ctx, *v)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if idx.repRegContract != "" {
+		cntVal, err := idx.rpc.SimulateReadOnly(ctx, idx.repRegContract, "cert_count")
+		if err == nil {
+			total := soroban.ScValToInt64(cntVal)
+			for offset := int64(0); offset < total; offset += 25 {
+				uOff := xdr.Uint64(offset)
+				uLim := xdr.Uint32(25)
+				pageVal, err := idx.rpc.SimulateReadOnly(
+					ctx,
+					idx.repRegContract,
+					"get_certificates_paginated",
+					xdr.ScVal{Type: xdr.ScValTypeScvU64, U64: &uOff},
+					xdr.ScVal{Type: xdr.ScValTypeScvU32, U32: &uLim},
+				)
+				if err != nil || pageVal.Vec == nil || *pageVal.Vec == nil {
+					break
+				}
+				for _, item := range **pageVal.Vec {
+					if c, err := soroban.DecodeCertificateScVal(item); err == nil {
+						_ = idx.store.UpsertCertificate(ctx, *c)
+					}
+				}
+			}
+		}
+	}
+}
+
 func (idx *Indexer) Run(ctx context.Context) {
 	if len(idx.contractIDs) == 0 {
 		idx.logger.Warn("no contract IDs configured; event poller idle")
 		<-ctx.Done()
 		return
 	}
+
+	idx.HydrateFromChain(ctx)
 
 	ticker := time.NewTicker(idx.interval)
 	defer ticker.Stop()
@@ -174,7 +249,7 @@ func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics
 			return nil
 		}
 		bountyID := soroban.ScValToInt64(topics[1])
-		return idx.store.UpsertBounty(ctx, models.Bounty{
+		b := models.Bounty{
 			ID:             bountyID,
 			Sponsor:        soroban.ScValToString(topics[2]),
 			ArtifactHash:   soroban.ScValToString(fields["artifact_hash"]),
@@ -185,7 +260,17 @@ func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics
 			ClaimDeadline:  soroban.ScValToInt64(fields["claim_deadline"]),
 			Status:         "Open",
 			CreatedAt:      ts,
-		})
+		}
+		if idx.escrowContract != "" {
+			uID := xdr.Uint64(bountyID)
+			if fullVal, err := idx.rpc.SimulateReadOnly(ctx, idx.escrowContract, "get_bounty", xdr.ScVal{Type: xdr.ScValTypeScvU64, U64: &uID}); err == nil {
+				if hydrated, err := soroban.DecodeBountyScVal(fullVal); err == nil {
+					b.Title = hydrated.Title
+					b.RubricURI = hydrated.RubricURI
+				}
+			}
+		}
+		return idx.store.UpsertBounty(ctx, b)
 
 	case "bounty_cancelled":
 		if len(topics) < 2 {

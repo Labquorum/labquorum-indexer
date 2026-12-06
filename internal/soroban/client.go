@@ -12,7 +12,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/stellar/go-stellar-sdk/strkey"
 	"github.com/stellar/go-stellar-sdk/xdr"
+
+	"github.com/Labquorum/labquorum-indexer/internal/models"
 )
 
 type RPCClient struct {
@@ -250,4 +253,162 @@ func DecodeVerdictOutcome(val xdr.ScVal) string {
 	default:
 		return s
 	}
+}
+
+type simulateTxResult struct {
+	Error   string `json:"error"`
+	Results []struct {
+		XDR string `json:"xdr"`
+	} `json:"results"`
+}
+
+func (c *RPCClient) SimulateReadOnly(ctx context.Context, contractID string, method string, args ...xdr.ScVal) (xdr.ScVal, error) {
+	var zero xdr.ScVal
+	rawID, err := strkey.Decode(strkey.VersionByteContract, contractID)
+	if err != nil {
+		return zero, fmt.Errorf("decode contract id %s: %w", contractID, err)
+	}
+	var cid xdr.ContractId
+	copy(cid[:], rawID)
+
+	srcRaw, err := strkey.Decode(strkey.VersionByteAccountID, "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF")
+	if err != nil {
+		return zero, err
+	}
+	var srcKey xdr.Uint256
+	copy(srcKey[:], srcRaw)
+	srcAccount := xdr.MuxedAccount{
+		Type:    xdr.CryptoKeyTypeKeyTypeEd25519,
+		Ed25519: &srcKey,
+	}
+
+	op := xdr.Operation{
+		Body: xdr.OperationBody{
+			Type: xdr.OperationTypeInvokeHostFunction,
+			InvokeHostFunctionOp: &xdr.InvokeHostFunctionOp{
+				HostFunction: xdr.HostFunction{
+					Type: xdr.HostFunctionTypeHostFunctionTypeInvokeContract,
+					InvokeContract: &xdr.InvokeContractArgs{
+						ContractAddress: xdr.ScAddress{
+							Type:       xdr.ScAddressTypeScAddressTypeContract,
+							ContractId: &cid,
+						},
+						FunctionName: xdr.ScSymbol(method),
+						Args:         args,
+					},
+				},
+			},
+		},
+	}
+
+	env := xdr.TransactionEnvelope{
+		Type: xdr.EnvelopeTypeEnvelopeTypeTx,
+		V1: &xdr.TransactionV1Envelope{
+			Tx: xdr.Transaction{
+				SourceAccount: srcAccount,
+				Fee:           100,
+				SeqNum:        1,
+				Cond:          xdr.Preconditions{Type: xdr.PreconditionTypePrecondNone},
+				Operations:    []xdr.Operation{op},
+			},
+		},
+	}
+
+	b64, err := xdr.MarshalBase64(env)
+	if err != nil {
+		return zero, fmt.Errorf("marshal tx envelope: %w", err)
+	}
+
+	var res simulateTxResult
+	if err := c.call(ctx, "simulateTransaction", map[string]string{"transaction": b64}, &res); err != nil {
+		return zero, err
+	}
+	if res.Error != "" {
+		return zero, fmt.Errorf("simulate %s error: %s", method, res.Error)
+	}
+	if len(res.Results) == 0 || res.Results[0].XDR == "" {
+		return zero, fmt.Errorf("simulate %s returned empty result", method)
+	}
+	return DecodeScValBase64(res.Results[0].XDR)
+}
+
+func DecodeBountyScVal(val xdr.ScVal) (*models.Bounty, error) {
+	if val.Type != xdr.ScValTypeScvMap || val.Map == nil || *val.Map == nil {
+		return nil, fmt.Errorf("expected ScvMap for Bounty, got %v", val.Type)
+	}
+	fields := ScValMapToGo(val)
+	b := &models.Bounty{
+		ID:                ScValToInt64(fields["id"]),
+		Sponsor:           ScValToString(fields["sponsor"]),
+		Title:             ScValToString(fields["title"]),
+		ArtifactHash:      ScValToString(fields["artifact_hash"]),
+		RubricURI:         ScValToString(fields["rubric_uri"]),
+		Domain:            ScValToString(fields["domain"]),
+		RewardAmount:      ScValToInt64(fields["reward_amount"]),
+		ReviewerPool:      ScValToInt64(fields["reviewer_pool"]),
+		RequiredQuorum:    int32(ScValToInt64(fields["required_quorum"])),
+		ClaimDeadline:     ScValToInt64(fields["claim_deadline"]),
+		Status:            ScValToString(fields["status"]),
+		ClaimBondHeld:     ScValToInt64(fields["claim_bond_held"]),
+		ClaimExpiresAt:    ScValToInt64(fields["claim_expires_at"]),
+		ReviewExpiresAt:   ScValToInt64(fields["review_expires_at"]),
+		ReproducedVotes:   int32(ScValToInt64(fields["reproduced_votes"])),
+		FailedVotes:       int32(ScValToInt64(fields["failed_votes"])),
+		InconclusiveVotes: int32(ScValToInt64(fields["inconclusive_votes"])),
+		CreatedAt:         ScValToInt64(fields["created_at"]),
+	}
+	if c := ScValToString(fields["claimant"]); c != "" {
+		b.Claimant = &c
+	}
+	if rh := ScValToString(fields["report_hash"]); rh != "" {
+		b.ReportHash = &rh
+	}
+	if ru := ScValToString(fields["report_uri"]); ru != "" {
+		b.ReportURI = &ru
+	}
+	if fo := DecodeVerdictOutcome(fields["final_outcome"]); fo != "" && fo != "Pending" {
+		b.FinalOutcome = &fo
+	}
+	if cert, ok := fields["certificate_id"]; ok && cert.Type != xdr.ScValTypeScvVoid {
+		id := ScValToInt64(cert)
+		if id > 0 {
+			b.CertificateID = &id
+		}
+	}
+	return b, nil
+}
+
+func DecodeCertificateScVal(val xdr.ScVal) (*models.Certificate, error) {
+	if val.Type != xdr.ScValTypeScvMap || val.Map == nil || *val.Map == nil {
+		return nil, fmt.Errorf("expected ScvMap for Certificate, got %v", val.Type)
+	}
+	fields := ScValMapToGo(val)
+	return &models.Certificate{
+		CertID:       ScValToInt64(fields["cert_id"]),
+		BountyID:     ScValToInt64(fields["bounty_id"]),
+		ArtifactHash: ScValToString(fields["artifact_hash"]),
+		TargetURI:    ScValToString(fields["target_uri"]),
+		ReportHash:   ScValToString(fields["report_hash"]),
+		ReportURI:    ScValToString(fields["report_uri"]),
+		Domain:       ScValToString(fields["domain"]),
+		Replicator:   ScValToString(fields["replicator"]),
+		Outcome:      DecodeVerdictOutcome(fields["outcome"]),
+		QuorumVotes:  int32(ScValToInt64(fields["quorum_votes"])),
+		IssuedAt:     ScValToInt64(fields["issued_at"]),
+		Disputed:     ScValToBool(fields["disputed"]),
+	}, nil
+}
+
+func DecodeVoteScVal(bountyID int64, val xdr.ScVal) (*models.VerdictVote, error) {
+	if val.Type != xdr.ScValTypeScvMap || val.Map == nil || *val.Map == nil {
+		return nil, fmt.Errorf("expected ScvMap for VoteRecord, got %v", val.Type)
+	}
+	fields := ScValMapToGo(val)
+	return &models.VerdictVote{
+		BountyID:  bountyID,
+		Reviewer:  ScValToString(fields["reviewer"]),
+		Verdict:   DecodeVerdictOutcome(fields["verdict"]),
+		NotesHash: ScValToString(fields["notes_hash"]),
+		CastAt:    ScValToInt64(fields["cast_at"]),
+	}, nil
 }

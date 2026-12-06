@@ -140,3 +140,29 @@ func TestIndexerLifecycleEvents(t *testing.T) {
 		t.Fatalf("unexpected certificates: %+v", certs)
 	}
 }
+
+func TestDecodeBountyScVal(t *testing.T) {
+	hash := make([]byte, 32)
+	hash[0] = 0x55
+	sc := mapv(
+		xdr.ScMapEntry{Key: sym("id"), Val: u64v(7)},
+		xdr.ScMapEntry{Key: sym("sponsor"), Val: strv("GSPONSOR")},
+		xdr.ScMapEntry{Key: sym("title"), Val: strv("Hydrated Title")},
+		xdr.ScMapEntry{Key: sym("artifact_hash"), Val: bytesv(hash)},
+		xdr.ScMapEntry{Key: sym("rubric_uri"), Val: strv("ipfs://rubric7")},
+		xdr.ScMapEntry{Key: sym("domain"), Val: sym("STEM")},
+		xdr.ScMapEntry{Key: sym("reward_amount"), Val: i128v(500_0000000)},
+		xdr.ScMapEntry{Key: sym("reviewer_pool"), Val: i128v(100_0000000)},
+		xdr.ScMapEntry{Key: sym("required_quorum"), Val: u32v(2)},
+		xdr.ScMapEntry{Key: sym("claim_deadline"), Val: u64v(1800000000)},
+		xdr.ScMapEntry{Key: sym("status"), Val: sym("Open")},
+		xdr.ScMapEntry{Key: sym("final_outcome"), Val: sym("Pending")},
+	)
+	b, err := soroban.DecodeBountyScVal(sc)
+	if err != nil {
+		t.Fatalf("DecodeBountyScVal: %v", err)
+	}
+	if b.ID != 7 || b.Title != "Hydrated Title" || b.RubricURI != "ipfs://rubric7" || b.FinalOutcome != nil {
+		t.Fatalf("unexpected decoded bounty: %+v", b)
+	}
+}

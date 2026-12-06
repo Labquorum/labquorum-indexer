@@ -58,6 +58,7 @@ func main() {
 		cfg.PollInterval,
 		logger,
 	)
+	idx.SetContracts(cfg.BountyEscrowContract, cfg.ReplicationRegistryContract)
 
 	go idx.Run(ctx)
 
