@@ -19,10 +19,11 @@ It polls `getEvents` from Soroban RPC for `bounty_escrow`, `reviewer_registry`, 
 |---|---|---|
 | `GET` | `/health` | Service status, last indexed ledger, contract IDs |
 | `GET` | `/api/v1/stats` | Protocol totals (bounties, certificates, escrowed USDC, reviewers) |
-| `GET` | `/api/v1/bounties` | List bounties (`status`, `domain`, `sponsor`, `claimant` filters) |
+| `GET` | `/api/v1/bounties` | List bounties (`status`, `domain`, `sponsor`, `claimant`, `limit`, `offset`) |
 | `GET` | `/api/v1/bounties/{id}` | Full bounty state, reviewer votes, certificate, rubric metadata |
 | `POST` | `/api/v1/bounties/metadata` | Attach DOI, repository URL, and reproduction summary |
-| `GET` | `/api/v1/certificates` | List minted replication certificates |
+| `GET` | `/api/v1/certificates` | List minted replication certificates (`limit`, `offset`) |
+| `GET` | `/api/v1/certificates/feed.json` | JSON Feed 1.1 of latest 50 replication certificates |
 | `GET` | `/api/v1/certificates/by-artifact/{hash}` | Look up certificates by 64-char artifact SHA-256 |
 | `GET` | `/api/v1/reviewers` | List accredited domain reviewers |
 | `POST` | `/api/v1/verify-artifact` | Compute SHA-256 and check matching replication certificates |
