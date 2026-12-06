@@ -19,6 +19,8 @@ type Config struct {
 	StartLedger                 uint64
 	PollInterval                time.Duration
 	AllowedOrigins              string
+	PostRateLimitPerMin         int
+	TrustProxyHeaders           bool
 }
 
 func Load() Config {
@@ -27,6 +29,11 @@ func Load() Config {
 	if err != nil || pollSec < 1 {
 		pollSec = 5
 	}
+	postRate, err := strconv.Atoi(getEnv("POST_RATE_LIMIT_PER_MIN", "30"))
+	if err != nil || postRate < 1 {
+		postRate = 30
+	}
+	trustProxy, _ := strconv.ParseBool(getEnv("TRUST_PROXY_HEADERS", "false"))
 
 	return Config{
 		Port:                        getEnv("PORT", "8080"),
@@ -41,6 +48,8 @@ func Load() Config {
 		StartLedger:                 startLedger,
 		PollInterval:                time.Duration(pollSec) * time.Second,
 		AllowedOrigins:              getEnv("ALLOWED_ORIGINS", "*"),
+		PostRateLimitPerMin:         postRate,
+		TrustProxyHeaders:           trustProxy,
 	}
 }
 

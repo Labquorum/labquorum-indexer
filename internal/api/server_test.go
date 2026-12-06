@@ -278,4 +278,35 @@ func TestPOSTRateLimiter(t *testing.T) {
 		t.Fatalf("GET /health after rate limit failed: %v", err)
 	}
 	gResp.Body.Close()
+
+	// Verify OpenAPI 3.1 YAML and Atom XML certificate feed endpoints
+	specResp, err := http.Get(ts.URL + "/openapi.yaml")
+	if err != nil || specResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /openapi.yaml failed: %v", err)
+	}
+	specBody, _ := io.ReadAll(specResp.Body)
+	specResp.Body.Close()
+	if !strings.Contains(string(specBody), "openapi: 3.1.0") {
+		t.Fatalf("unexpected openapi spec header: %s", string(specBody))
+	}
+
+	_ = st.UpsertCertificate(context.Background(), models.Certificate{
+		CertID:       1,
+		BountyID:     1,
+		ArtifactHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Domain:       "CS_SYS",
+		Replicator:   "GREP1",
+		Outcome:      "Reproduced",
+		QuorumVotes:  2,
+		IssuedAt:     1796558503,
+	})
+	xmlResp, err := http.Get(ts.URL + "/api/v1/certificates/feed.xml")
+	if err != nil || xmlResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/certificates/feed.xml failed: %v", err)
+	}
+	xmlBody, _ := io.ReadAll(xmlResp.Body)
+	xmlResp.Body.Close()
+	if !strings.Contains(string(xmlBody), "urn:labquorum:certificate:1") {
+		t.Fatalf("unexpected feed.xml content: %s", string(xmlBody))
+	}
 }

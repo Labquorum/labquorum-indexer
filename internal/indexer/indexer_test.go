@@ -337,3 +337,53 @@ func TestHydrateAndSyncWithMockRPC(t *testing.T) {
 		t.Fatalf("expected last_ledger 1005, got %d", lastLedger)
 	}
 }
+
+func TestIndexerEventEdgeCases(t *testing.T) {
+	st := store.NewMemoryStore()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	idx := New(soroban.NewRPCClient("http://localhost"), st, nil, 0, time.Second, logger)
+	ctx := context.Background()
+
+	// Short/malformed topic arrays must return nil cleanly without failing sync
+	for _, evName := range []string{"steward_updated", "bounty_topped_up", "bounty_pool_topped_up", "bounty_expired"} {
+		if err := idx.ApplyDecodedEvent(ctx, 200, []xdr.ScVal{sym(evName)}, mapv()); err != nil {
+			t.Fatalf("short topic array %s returned error: %v", evName, err)
+		}
+	}
+
+	hash := make([]byte, 32)
+	hash[0] = 0x77
+	_ = idx.ApplyDecodedEvent(ctx, 201, []xdr.ScVal{
+		sym("bounty_created"),
+		u64v(9),
+		strv("GSPONSOR"),
+	}, mapv(
+		xdr.ScMapEntry{Key: sym("domain"), Val: sym("STEM")},
+		xdr.ScMapEntry{Key: sym("artifact_hash"), Val: bytesv(hash)},
+		xdr.ScMapEntry{Key: sym("reward_amount"), Val: i128v(40_0000000)},
+		xdr.ScMapEntry{Key: sym("reviewer_pool"), Val: i128v(10_0000000)},
+		xdr.ScMapEntry{Key: sym("required_quorum"), Val: u32v(2)},
+		xdr.ScMapEntry{Key: sym("claim_deadline"), Val: u64v(2000000)},
+	))
+
+	// bounty_topped_up without new_reward_amount falls back to adding additional_amount
+	if err := idx.ApplyDecodedEvent(ctx, 202, []xdr.ScVal{sym("bounty_topped_up"), u64v(9)}, mapv(
+		xdr.ScMapEntry{Key: sym("additional_amount"), Val: i128v(15_0000000)},
+	)); err != nil {
+		t.Fatalf("bounty_topped_up fallback: %v", err)
+	}
+	if err := idx.ApplyDecodedEvent(ctx, 203, []xdr.ScVal{sym("bounty_pool_topped_up"), u64v(9)}, mapv(
+		xdr.ScMapEntry{Key: sym("pool_added"), Val: i128v(6_0000000)},
+		xdr.ScMapEntry{Key: sym("new_reviewer_pool"), Val: i128v(16_0000000)},
+	)); err != nil {
+		t.Fatalf("bounty_pool_topped_up: %v", err)
+	}
+
+	b, err := st.GetBounty(ctx, 9)
+	if err != nil {
+		t.Fatalf("get bounty #9: %v", err)
+	}
+	if b.RewardAmount != 55_0000000 || b.ReviewerPool != 16_0000000 {
+		t.Fatalf("unexpected reward/pool after edge-case top-ups: %+v", b)
+	}
+}

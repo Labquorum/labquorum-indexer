@@ -295,6 +295,21 @@ func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics
 		}
 		return idx.store.UpsertBounty(ctx, *b)
 
+	case "bounty_pool_topped_up":
+		if len(topics) < 2 {
+			return nil
+		}
+		b, err := idx.store.GetBounty(ctx, soroban.ScValToInt64(topics[1]))
+		if err != nil {
+			return err
+		}
+		if newPool := soroban.ScValToInt64(fields["new_reviewer_pool"]); newPool > 0 {
+			b.ReviewerPool = newPool
+		} else {
+			b.ReviewerPool += soroban.ScValToInt64(fields["pool_added"])
+		}
+		return idx.store.UpsertBounty(ctx, *b)
+
 	case "bounty_created":
 		if len(topics) < 3 {
 			return nil

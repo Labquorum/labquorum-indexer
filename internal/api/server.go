@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Labquorum/labquorum-indexer/docs"
 	"github.com/Labquorum/labquorum-indexer/internal/config"
 	"github.com/Labquorum/labquorum-indexer/internal/indexer"
 	"github.com/Labquorum/labquorum-indexer/internal/models"
@@ -32,12 +34,16 @@ type Server struct {
 }
 
 func NewServer(cfg config.Config, st store.Store, logger *slog.Logger) *Server {
+	rateLimit := cfg.PostRateLimitPerMin
+	if rateLimit <= 0 {
+		rateLimit = 30
+	}
 	s := &Server{
 		cfg:     cfg,
 		store:   st,
 		logger:  logger,
 		mux:     http.NewServeMux(),
-		limiter: newPostRateLimiter(30, time.Minute),
+		limiter: newPostRateLimiter(rateLimit, time.Minute),
 	}
 	s.routes()
 	return s
@@ -58,6 +64,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
+	s.mux.HandleFunc("GET /openapi.yaml", s.handleOpenAPISpec)
 	s.mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	s.mux.HandleFunc("GET /api/v1/bounties", s.handleListBounties)
 	s.mux.HandleFunc("GET /api/v1/bounties/search", s.handleSearchBounties)
@@ -65,6 +72,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/bounties/metadata", s.handleUpsertMetadata)
 	s.mux.HandleFunc("GET /api/v1/certificates", s.handleListCertificates)
 	s.mux.HandleFunc("GET /api/v1/certificates/feed.json", s.handleCertificatesFeed)
+	s.mux.HandleFunc("GET /api/v1/certificates/feed.xml", s.handleCertificatesFeedXML)
 	s.mux.HandleFunc("GET /api/v1/certificates/{id}", s.handleGetCertificate)
 	s.mux.HandleFunc("GET /api/v1/certificates/by-artifact/{hash}", s.handleCertsByArtifact)
 	s.mux.HandleFunc("GET /api/v1/reviewers", s.handleListReviewers)
@@ -352,6 +360,71 @@ func (s *Server) handleCertificatesFeed(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+type atomFeed struct {
+	XMLName xml.Name    `xml:"feed"`
+	Xmlns   string      `xml:"xmlns,attr"`
+	Title   string      `xml:"title"`
+	ID      string      `xml:"id"`
+	Updated string      `xml:"updated"`
+	Entries []atomEntry `xml:"entry"`
+}
+
+type atomEntry struct {
+	Title   string   `xml:"title"`
+	ID      string   `xml:"id"`
+	Updated string   `xml:"updated"`
+	Link    atomLink `xml:"link"`
+	Summary string   `xml:"summary"`
+}
+
+type atomLink struct {
+	Href string `xml:"href,attr"`
+}
+
+func (s *Server) handleCertificatesFeedXML(w http.ResponseWriter, r *http.Request) {
+	certs, err := s.store.ListCertificates(r.Context(), "")
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to load certificate feed")
+		return
+	}
+	page, _ := paginateSlice(certs, 0, 50)
+	feedUpdated := time.Now().UTC().Format(time.RFC3339)
+	entries := make([]atomEntry, 0, len(page))
+	for i, c := range page {
+		ts := time.Unix(c.IssuedAt, 0).UTC().Format(time.RFC3339)
+		if c.IssuedAt <= 0 {
+			ts = feedUpdated
+		}
+		if i == 0 {
+			feedUpdated = ts
+		}
+		entries = append(entries, atomEntry{
+			Title:   fmt.Sprintf("Certificate #%d — %s (%s)", c.CertID, c.Domain, c.Outcome),
+			ID:      fmt.Sprintf("urn:labquorum:certificate:%d", c.CertID),
+			Updated: ts,
+			Link:    atomLink{Href: fmt.Sprintf("/api/v1/certificates/%d", c.CertID)},
+			Summary: fmt.Sprintf("Artifact %s replicated by %s (%d votes); Report URI: %s", c.ArtifactHash, c.Replicator, c.QuorumVotes, c.ReportURI),
+		})
+	}
+	feed := atomFeed{
+		Xmlns:   "http://www.w3.org/2005/Atom",
+		Title:   "LabQuorum Replication Certificates",
+		ID:      "urn:labquorum:certificates",
+		Updated: feedUpdated,
+		Entries: entries,
+	}
+	w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(xml.Header))
+	_ = xml.NewEncoder(w).Encode(feed)
+}
+
+func (s *Server) handleOpenAPISpec(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(docs.OpenAPISpecYAML)
+}
+
 func (s *Server) handleGetCertificate(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -468,7 +541,7 @@ func (s *Server) writeError(w http.ResponseWriter, status int, msg string) {
 func (s *Server) withRateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && s.limiter != nil {
-			allowed, retry := s.limiter.allow(clientIP(r), time.Now())
+			allowed, retry := s.limiter.allow(clientIP(r, s.cfg.TrustProxyHeaders), time.Now())
 			if !allowed {
 				w.Header().Set("Retry-After", strconv.Itoa(retry))
 				s.writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
