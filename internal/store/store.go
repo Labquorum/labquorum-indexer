@@ -40,6 +40,7 @@ type Store interface {
 	UpsertVote(ctx context.Context, v models.VerdictVote) error
 	ClearVotes(ctx context.Context, bountyID int64) error
 	GetVotes(ctx context.Context, bountyID int64) ([]models.VerdictVote, error)
+	ListVotesByReviewer(ctx context.Context, reviewer string) ([]models.VerdictVote, error)
 
 	UpsertCertificate(ctx context.Context, c models.Certificate) error
 	SetCertificateDisputed(ctx context.Context, certID int64, disputed bool) error

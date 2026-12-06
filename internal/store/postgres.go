@@ -344,15 +344,7 @@ func (p *PostgresStore) ClearVotes(ctx context.Context, bountyID int64) error {
 	return nil
 }
 
-func (p *PostgresStore) GetVotes(ctx context.Context, bountyID int64) ([]models.VerdictVote, error) {
-	rows, err := p.pool.Query(ctx, `
-		SELECT bounty_id, reviewer, verdict, notes_hash, cast_at
-		FROM verdict_votes WHERE bounty_id = $1 ORDER BY cast_at ASC`, bountyID)
-	if err != nil {
-		return nil, fmt.Errorf("get votes: %w", err)
-	}
-	defer rows.Close()
-
+func scanVotes(rows pgx.Rows) ([]models.VerdictVote, error) {
 	var out []models.VerdictVote
 	for rows.Next() {
 		var v models.VerdictVote
@@ -362,6 +354,28 @@ func (p *PostgresStore) GetVotes(ctx context.Context, bountyID int64) ([]models.
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+func (p *PostgresStore) GetVotes(ctx context.Context, bountyID int64) ([]models.VerdictVote, error) {
+	rows, err := p.pool.Query(ctx, `
+		SELECT bounty_id, reviewer, verdict, notes_hash, cast_at
+		FROM verdict_votes WHERE bounty_id = $1 ORDER BY cast_at ASC`, bountyID)
+	if err != nil {
+		return nil, fmt.Errorf("get votes: %w", err)
+	}
+	defer rows.Close()
+	return scanVotes(rows)
+}
+
+func (p *PostgresStore) ListVotesByReviewer(ctx context.Context, reviewer string) ([]models.VerdictVote, error) {
+	rows, err := p.pool.Query(ctx, `
+		SELECT bounty_id, reviewer, verdict, notes_hash, cast_at
+		FROM verdict_votes WHERE reviewer = $1 ORDER BY cast_at DESC LIMIT 25`, reviewer)
+	if err != nil {
+		return nil, fmt.Errorf("list votes by reviewer: %w", err)
+	}
+	defer rows.Close()
+	return scanVotes(rows)
 }
 
 func (p *PostgresStore) UpsertCertificate(ctx context.Context, c models.Certificate) error {

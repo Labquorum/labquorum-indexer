@@ -223,6 +223,19 @@ func (m *MemoryStore) GetVotes(_ context.Context, bountyID int64) ([]models.Verd
 	return out, nil
 }
 
+func (m *MemoryStore) ListVotesByReviewer(_ context.Context, reviewer string) ([]models.VerdictVote, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []models.VerdictVote
+	for _, byRev := range m.votes {
+		if v, ok := byRev[reviewer]; ok {
+			out = append(out, v)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CastAt > out[j].CastAt })
+	return out, nil
+}
+
 func (m *MemoryStore) UpsertCertificate(_ context.Context, c models.Certificate) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

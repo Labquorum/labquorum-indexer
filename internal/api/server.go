@@ -78,6 +78,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/certificates/by-artifact/{hash}", s.handleCertsByArtifact)
 	s.mux.HandleFunc("GET /api/v1/reviewers", s.handleListReviewers)
 	s.mux.HandleFunc("GET /api/v1/reviewers/{address}", s.handleGetReviewer)
+	s.mux.HandleFunc("GET /api/v1/reviewers/{address}/stats", s.handleGetReviewerStats)
 	s.mux.HandleFunc("GET /api/v1/stewards", s.handleListStewards)
 	s.mux.HandleFunc("POST /api/v1/verify-artifact", s.handleVerifyArtifact)
 }
@@ -484,18 +485,51 @@ func (s *Server) handleListReviewers(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]any{"reviewers": reviewers})
 }
 
-func (s *Server) handleGetReviewer(w http.ResponseWriter, r *http.Request) {
+func (s *Server) loadReviewer(w http.ResponseWriter, r *http.Request) (*models.Reviewer, bool) {
 	addr := r.PathValue("address")
 	rev, err := s.store.GetReviewer(r.Context(), addr)
 	if errors.Is(err, store.ErrNotFound) {
 		s.writeError(w, http.StatusNotFound, "reviewer not found")
-		return
+		return nil, false
 	}
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, "failed to load reviewer")
+		return nil, false
+	}
+	return rev, true
+}
+
+func (s *Server) handleGetReviewer(w http.ResponseWriter, r *http.Request) {
+	rev, ok := s.loadReviewer(w, r)
+	if !ok {
 		return
 	}
 	s.writeJSON(w, http.StatusOK, rev)
+}
+
+func (s *Server) handleGetReviewerStats(w http.ResponseWriter, r *http.Request) {
+	rev, ok := s.loadReviewer(w, r)
+	if !ok {
+		return
+	}
+	votes, err := s.store.ListVotesByReviewer(r.Context(), rev.Address)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to load reviewer votes")
+		return
+	}
+	if votes == nil {
+		votes = []models.VerdictVote{}
+	}
+	var rate float64
+	if rev.VerdictsSubmitted > 0 {
+		rate = float64(rev.QuorumAgreements) * 100 / float64(rev.VerdictsSubmitted)
+	}
+	s.writeJSON(w, http.StatusOK, models.ReviewerStats{
+		Reviewer:         *rev,
+		AgreementRatePct: rate,
+		VerdictsIndexed:  len(votes),
+		RecentVerdicts:   votes,
+	})
 }
 
 func (s *Server) handleListStewards(w http.ResponseWriter, r *http.Request) {

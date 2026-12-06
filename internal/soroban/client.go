@@ -19,15 +19,24 @@ import (
 )
 
 type RPCClient struct {
-	endpoint   string
-	httpClient *http.Client
+	endpoint    string
+	httpClient  *http.Client
+	maxRetries  int
+	baseBackoff time.Duration
 }
 
 func NewRPCClient(endpoint string) *RPCClient {
 	return &RPCClient{
-		endpoint:   endpoint,
-		httpClient: &http.Client{Timeout: 15 * time.Second},
+		endpoint:    endpoint,
+		httpClient:  &http.Client{Timeout: 15 * time.Second},
+		maxRetries:  3,
+		baseBackoff: 150 * time.Millisecond,
 	}
+}
+
+func (c *RPCClient) SetRetryConfig(maxRetries int, baseBackoff time.Duration) {
+	c.maxRetries = maxRetries
+	c.baseBackoff = baseBackoff
 }
 
 type rpcRequest struct {
@@ -95,39 +104,69 @@ func (c *RPCClient) call(ctx context.Context, method string, params any, out any
 	if err != nil {
 		return fmt.Errorf("marshal rpc request: %w", err)
 	}
+
+	var lastErr error
+	attempts := c.maxRetries + 1
+	if attempts < 1 {
+		attempts = 1
+	}
+
+	for attempt := 0; attempt < attempts; attempt++ {
+		retryable, callErr := c.doOnce(ctx, body, method, out)
+		if callErr == nil {
+			return nil
+		}
+		lastErr = callErr
+		if !retryable || attempt == attempts-1 || ctx.Err() != nil {
+			break
+		}
+		wait := c.baseBackoff << attempt
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	return lastErr
+}
+
+func (c *RPCClient) doOnce(ctx context.Context, body []byte, method string, out any) (bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("new request: %w", err)
+		return false, fmt.Errorf("new request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("rpc call %s: %w", method, err)
+		return ctx.Err() == nil, fmt.Errorf("rpc call %s: %w", method, err)
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return fmt.Errorf("read rpc response: %w", err)
+		return false, fmt.Errorf("read rpc response: %w", err)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+		return true, fmt.Errorf("rpc status %d: %s", resp.StatusCode, string(raw))
 	}
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("rpc status %d: %s", resp.StatusCode, string(raw))
+		return false, fmt.Errorf("rpc status %d: %s", resp.StatusCode, string(raw))
 	}
 
 	var parsed rpcResponse
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return fmt.Errorf("decode rpc envelope: %w", err)
+		return false, fmt.Errorf("decode rpc envelope: %w", err)
 	}
 	if parsed.Error != nil {
-		return fmt.Errorf("rpc error %d: %s", parsed.Error.Code, parsed.Error.Message)
+		return false, fmt.Errorf("rpc error %d: %s", parsed.Error.Code, parsed.Error.Message)
 	}
 	if out != nil {
 		if err := json.Unmarshal(parsed.Result, out); err != nil {
-			return fmt.Errorf("decode rpc result: %w", err)
+			return false, fmt.Errorf("decode rpc result: %w", err)
 		}
 	}
-	return nil
+	return false, nil
 }
 
 func (c *RPCClient) GetLatestLedger(ctx context.Context) (uint64, error) {

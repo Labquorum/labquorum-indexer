@@ -93,3 +93,10 @@ type ProtocolStats struct {
 	TotalPaidOut      int64 `json:"total_paid_out"`
 	LastLedger        int64 `json:"last_ledger"`
 }
+
+type ReviewerStats struct {
+	Reviewer         Reviewer      `json:"reviewer"`
+	AgreementRatePct float64       `json:"agreement_rate_pct"`
+	VerdictsIndexed  int           `json:"verdicts_indexed"`
+	RecentVerdicts   []VerdictVote `json:"recent_verdicts"`
+}

@@ -351,3 +351,87 @@ func TestPOSTRateLimiter(t *testing.T) {
 		}
 	}
 }
+
+func TestCertificatesPaginationAndFilterBounds(t *testing.T) {
+	st := store.NewMemoryStore()
+	ctx := context.Background()
+	targetHash := "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	for i := int64(1); i <= 4; i++ {
+		h := targetHash
+		dom := "CS_SYS"
+		if i == 4 {
+			h = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+			dom = "STEM"
+		}
+		_ = st.UpsertCertificate(ctx, models.Certificate{
+			CertID:       i,
+			BountyID:     i,
+			ArtifactHash: h,
+			Domain:       dom,
+			Replicator:   "GREP",
+			Outcome:      "Reproduced",
+			QuorumVotes:  2,
+		})
+	}
+	_ = st.UpsertReviewer(ctx, models.Reviewer{
+		Address:           "GREVSTATS",
+		Domain:            "CS_SYS",
+		Active:            true,
+		VerdictsSubmitted: 4,
+		QuorumAgreements:  3,
+	})
+	_ = st.UpsertVote(ctx, models.VerdictVote{
+		BountyID:  1,
+		Reviewer:  "GREVSTATS",
+		Verdict:   "Reproduced",
+		NotesHash: "1111111111111111111111111111111111111111111111111111111111111111",
+		CastAt:    1000,
+	})
+
+	srv := NewServer(config.Config{AllowedOrigins: "*"}, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Oversized limit clamps to 100 and negative offset clamps to 0
+	resp, err := http.Get(ts.URL + "/api/v1/certificates?limit=250&offset=-4")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET certificates bounds failed: %v", err)
+	}
+	var cPage struct {
+		Certificates []models.Certificate `json:"certificates"`
+		Total        int                  `json:"total"`
+		Limit        int                  `json:"limit"`
+		Offset       int                  `json:"offset"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&cPage)
+	resp.Body.Close()
+	if cPage.Limit != 100 || cPage.Offset != 0 || cPage.Total != 4 || len(cPage.Certificates) != 4 {
+		t.Fatalf("unexpected clamped bounds: %+v", cPage)
+	}
+
+	// Combined artifact_hash + domain filter
+	combResp, err := http.Get(ts.URL + "/api/v1/certificates?artifact_hash=" + targetHash + "&domain=CS_SYS")
+	if err != nil || combResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET combined cert filter failed: %v", err)
+	}
+	var combPage struct {
+		Total int `json:"total"`
+	}
+	_ = json.NewDecoder(combResp.Body).Decode(&combPage)
+	combResp.Body.Close()
+	if combPage.Total != 3 {
+		t.Fatalf("expected 3 matching certs, got %d", combPage.Total)
+	}
+
+	// Reviewer summary stats projection
+	rsResp, err := http.Get(ts.URL + "/api/v1/reviewers/GREVSTATS/stats")
+	if err != nil || rsResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET reviewer stats failed: %v", err)
+	}
+	var rs models.ReviewerStats
+	_ = json.NewDecoder(rsResp.Body).Decode(&rs)
+	rsResp.Body.Close()
+	if rs.AgreementRatePct != 75 || rs.VerdictsIndexed != 1 || len(rs.RecentVerdicts) != 1 {
+		t.Fatalf("unexpected reviewer stats: %+v", rs)
+	}
+}
