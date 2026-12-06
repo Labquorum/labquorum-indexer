@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strings"
 	"context"
 	"sort"
 	"sync"
@@ -247,4 +248,41 @@ func (m *MemoryStore) GetStats(_ context.Context) (models.ProtocolStats, error) 
 		}
 	}
 	return stats, nil
+}
+
+func (m *MemoryStore) SearchBounties(_ context.Context, query string, offset int, limit int) ([]models.Bounty, int, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	
+	q := strings.ToLower(query)
+	var matched []models.Bounty
+	
+	for _, b := range m.bounties {
+		titleMatch := strings.Contains(strings.ToLower(b.Title), q)
+		
+		metaMatch := false
+		if meta, ok := m.metadata[b.ArtifactHash]; ok {
+			if strings.Contains(strings.ToLower(meta.DOI), q) || strings.Contains(strings.ToLower(meta.Summary), q) {
+				metaMatch = true
+			}
+		}
+		
+		if titleMatch || metaMatch {
+			matched = append(matched, b)
+		}
+	}
+	
+	sort.Slice(matched, func(i, j int) bool { return matched[i].ID > matched[j].ID })
+	
+	total := len(matched)
+	if offset >= total || limit == 0 {
+		return []models.Bounty{}, total, nil
+	}
+	
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	
+	return matched[offset:end], total, nil
 }

@@ -70,6 +70,26 @@ func TestAPIRoutes(t *testing.T) {
 		t.Fatalf("GET bounty 1: %v", err)
 	}
 	defer dResp.Body.Close()
+	
+	searchResp, err := http.Get(ts.URL + "/api/v1/bounties/search?q=Raft")
+	if err != nil {
+		t.Fatalf("GET search: %v", err)
+	}
+	defer searchResp.Body.Close()
+	if searchResp.StatusCode != http.StatusOK {
+		t.Fatalf("search status %d", searchResp.StatusCode)
+	}
+	var searchRes struct {
+		Bounties []models.Bounty `json:"bounties"`
+		Total    int             `json:"total"`
+	}
+	if err := json.NewDecoder(searchResp.Body).Decode(&searchRes); err != nil {
+		t.Fatalf("decode search: %v", err)
+	}
+	if searchRes.Total != 1 || len(searchRes.Bounties) != 1 || searchRes.Bounties[0].Title != "TLA+ Raft Spec" {
+		t.Fatalf("unexpected search results: %+v", searchRes)
+	}
+
 	var detail models.BountyDetail
 	if err := json.NewDecoder(dResp.Body).Decode(&detail); err != nil {
 		t.Fatalf("decode detail: %v", err)

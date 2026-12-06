@@ -429,3 +429,55 @@ func (p *PostgresStore) GetStats(ctx context.Context) (models.ProtocolStats, err
 	}
 	return stats, nil
 }
+
+func (p *PostgresStore) SearchBounties(ctx context.Context, query string, offset int, limit int) ([]models.Bounty, int, error) {
+	q := "%" + query + "%"
+	
+	countQuery := `
+		SELECT COUNT(DISTINCT b.id) 
+		FROM bounties b
+		LEFT JOIN bounty_metadata m ON b.artifact_hash = m.artifact_hash
+		WHERE b.title ILIKE $1 OR m.doi ILIKE $1 OR m.summary ILIKE $1`
+	
+	var total int
+	err := p.pool.QueryRow(ctx, countQuery, q).Scan(&total)
+	if err != nil {
+		return nil, 0, fmt.Errorf("count search bounties: %w", err)
+	}
+
+	if total == 0 || offset >= total || limit == 0 {
+		return []models.Bounty{}, total, nil
+	}
+
+	sqlQuery := `
+		SELECT DISTINCT b.id, b.sponsor, b.title, b.artifact_hash, b.rubric_uri, b.domain, b.reward_amount, b.reviewer_pool,
+			b.required_quorum, b.claim_deadline, b.status, b.claimant, b.claim_bond_held, b.claim_expires_at,
+			b.report_hash, b.report_uri, b.review_expires_at, b.reproduced_votes, b.failed_votes,
+			b.inconclusive_votes, b.final_outcome, b.certificate_id, b.created_at
+		FROM bounties b
+		LEFT JOIN bounty_metadata m ON b.artifact_hash = m.artifact_hash
+		WHERE b.title ILIKE $1 OR m.doi ILIKE $1 OR m.summary ILIKE $1
+		ORDER BY b.id DESC
+		LIMIT $2 OFFSET $3`
+
+	rows, err := p.pool.Query(ctx, sqlQuery, q, limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("search bounties: %w", err)
+	}
+	defer rows.Close()
+
+	var out []models.Bounty
+	for rows.Next() {
+		var b models.Bounty
+		if err := rows.Scan(
+			&b.ID, &b.Sponsor, &b.Title, &b.ArtifactHash, &b.RubricURI, &b.Domain, &b.RewardAmount, &b.ReviewerPool,
+			&b.RequiredQuorum, &b.ClaimDeadline, &b.Status, &b.Claimant, &b.ClaimBondHeld, &b.ClaimExpiresAt,
+			&b.ReportHash, &b.ReportURI, &b.ReviewExpiresAt, &b.ReproducedVotes, &b.FailedVotes,
+			&b.InconclusiveVotes, &b.FinalOutcome, &b.CertificateID, &b.CreatedAt,
+		); err != nil {
+			return nil, 0, fmt.Errorf("scan bounty: %w", err)
+		}
+		out = append(out, b)
+	}
+	return out, total, rows.Err()
+}

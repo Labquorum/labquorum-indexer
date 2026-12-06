@@ -42,6 +42,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	s.mux.HandleFunc("GET /api/v1/bounties", s.handleListBounties)
+	s.mux.HandleFunc("GET /api/v1/bounties/search", s.handleSearchBounties)
 	s.mux.HandleFunc("GET /api/v1/bounties/{id}", s.handleGetBounty)
 	s.mux.HandleFunc("POST /api/v1/bounties/metadata", s.handleUpsertMetadata)
 	s.mux.HandleFunc("GET /api/v1/certificates", s.handleListCertificates)
@@ -361,5 +362,30 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handleSearchBounties(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	if q == "" {
+		s.writeError(w, http.StatusBadRequest, "missing query parameter 'q'")
+		return
+	}
+	
+	offset, limit := parsePagination(r)
+	bounties, total, err := s.store.SearchBounties(r.Context(), q, offset, limit)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to search bounties")
+		return
+	}
+	if bounties == nil {
+		bounties = []models.Bounty{}
+	}
+	
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"bounties": bounties,
+		"total":    total,
+		"limit":    limit,
+		"offset":   offset,
 	})
 }

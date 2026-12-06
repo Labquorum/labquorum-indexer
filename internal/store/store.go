@@ -28,6 +28,7 @@ type Store interface {
 	UpsertBounty(ctx context.Context, b models.Bounty) error
 	GetBounty(ctx context.Context, id int64) (*models.Bounty, error)
 	ListBounties(ctx context.Context, filter BountyFilter) ([]models.Bounty, error)
+	SearchBounties(ctx context.Context, query string, offset int, limit int) ([]models.Bounty, int, error)
 
 	UpsertVote(ctx context.Context, v models.VerdictVote) error
 	ClearVotes(ctx context.Context, bountyID int64) error
