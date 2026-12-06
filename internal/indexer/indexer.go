@@ -1,0 +1,382 @@
+package indexer
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/stellar/go-stellar-sdk/xdr"
+
+	"github.com/smog123/labquorum-indexer/internal/models"
+	"github.com/smog123/labquorum-indexer/internal/soroban"
+	"github.com/smog123/labquorum-indexer/internal/store"
+)
+
+type Indexer struct {
+	rpc         *soroban.RPCClient
+	store       store.Store
+	contractIDs []string
+	startLedger uint64
+	interval    time.Duration
+	logger      *slog.Logger
+}
+
+func New(
+	rpc *soroban.RPCClient,
+	st store.Store,
+	contractIDs []string,
+	startLedger uint64,
+	interval time.Duration,
+	logger *slog.Logger,
+) *Indexer {
+	var clean []string
+	for _, id := range contractIDs {
+		if id != "" {
+			clean = append(clean, id)
+		}
+	}
+	return &Indexer{
+		rpc:         rpc,
+		store:       st,
+		contractIDs: clean,
+		startLedger: startLedger,
+		interval:    interval,
+		logger:      logger,
+	}
+}
+
+func (idx *Indexer) Run(ctx context.Context) {
+	if len(idx.contractIDs) == 0 {
+		idx.logger.Warn("no contract IDs configured; event poller idle")
+		<-ctx.Done()
+		return
+	}
+
+	ticker := time.NewTicker(idx.interval)
+	defer ticker.Stop()
+
+	if err := idx.SyncOnce(ctx); err != nil {
+		idx.logger.Error("initial sync failed", "error", err)
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := idx.SyncOnce(ctx); err != nil {
+				idx.logger.Error("sync iteration failed", "error", err)
+			}
+		}
+	}
+}
+
+func (idx *Indexer) SyncOnce(ctx context.Context) error {
+	lastLedger, err := idx.store.GetLastLedger(ctx)
+	if err != nil {
+		return err
+	}
+	fromLedger := uint64(lastLedger)
+	if fromLedger == 0 {
+		if idx.startLedger > 0 {
+			fromLedger = idx.startLedger
+		} else {
+			latest, err := idx.rpc.GetLatestLedger(ctx)
+			if err != nil {
+				return err
+			}
+			if latest > 5000 {
+				fromLedger = latest - 5000
+			} else {
+				fromLedger = 1
+			}
+		}
+	} else {
+		fromLedger++
+	}
+
+	res, err := idx.rpc.GetEvents(ctx, soroban.GetEventsParams{
+		StartLedger: fromLedger,
+		Filters: []soroban.EventFilter{
+			{
+				Type:        "contract",
+				ContractIDs: idx.contractIDs,
+			},
+		},
+		Pagination: &soroban.Pagination{Limit: 100},
+	})
+	if err != nil {
+		return err
+	}
+
+	for _, ev := range res.Events {
+		if err := idx.HandleRawEvent(ctx, ev); err != nil {
+			idx.logger.Warn("failed to handle contract event", "id", ev.ID, "error", err)
+		}
+	}
+
+	if res.LatestLedger > 0 {
+		if err := idx.store.SetLastLedger(ctx, int64(res.LatestLedger)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (idx *Indexer) HandleRawEvent(ctx context.Context, ev soroban.RawEvent) error {
+	if len(ev.Topic) == 0 {
+		return nil
+	}
+	topics := make([]xdr.ScVal, 0, len(ev.Topic))
+	for _, rawT := range ev.Topic {
+		v, err := soroban.DecodeScValBase64(rawT)
+		if err != nil {
+			return err
+		}
+		topics = append(topics, v)
+	}
+	val, err := soroban.DecodeScValBase64(ev.Value)
+	if err != nil {
+		return err
+	}
+	return idx.ApplyDecodedEvent(ctx, ev.Ledger, topics, val)
+}
+
+func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics []xdr.ScVal, value xdr.ScVal) error {
+	if len(topics) == 0 {
+		return nil
+	}
+	name := soroban.ScValToString(topics[0])
+	fields := soroban.ScValMapToGo(value)
+	ts := parseTimestamp(ledger)
+
+	switch name {
+	case "reviewer_registered":
+		if len(topics) < 3 {
+			return nil
+		}
+		return idx.store.UpsertReviewer(ctx, models.Reviewer{
+			Address:         soroban.ScValToString(topics[1]),
+			Domain:          soroban.ScValToString(topics[2]),
+			AffiliationHash: soroban.ScValToString(fields["affiliation_hash"]),
+			Active:          true,
+			RegisteredAt:    ts,
+		})
+
+	case "reviewer_status_updated":
+		if len(topics) < 2 {
+			return nil
+		}
+		return idx.store.SetReviewerStatus(ctx, soroban.ScValToString(topics[1]), soroban.ScValToBool(fields["active"]))
+
+	case "bounty_created":
+		if len(topics) < 3 {
+			return nil
+		}
+		bountyID := soroban.ScValToInt64(topics[1])
+		return idx.store.UpsertBounty(ctx, models.Bounty{
+			ID:             bountyID,
+			Sponsor:        soroban.ScValToString(topics[2]),
+			ArtifactHash:   soroban.ScValToString(fields["artifact_hash"]),
+			Domain:         soroban.ScValToString(fields["domain"]),
+			RewardAmount:   soroban.ScValToInt64(fields["reward_amount"]),
+			ReviewerPool:   soroban.ScValToInt64(fields["reviewer_pool"]),
+			RequiredQuorum: int32(soroban.ScValToInt64(fields["required_quorum"])),
+			ClaimDeadline:  soroban.ScValToInt64(fields["claim_deadline"]),
+			Status:         "Open",
+			CreatedAt:      ts,
+		})
+
+	case "bounty_cancelled":
+		if len(topics) < 2 {
+			return nil
+		}
+		b, err := idx.store.GetBounty(ctx, soroban.ScValToInt64(topics[1]))
+		if err != nil {
+			return err
+		}
+		b.Status = "Cancelled"
+		return idx.store.UpsertBounty(ctx, *b)
+
+	case "bounty_claimed":
+		if len(topics) < 3 {
+			return nil
+		}
+		b, err := idx.store.GetBounty(ctx, soroban.ScValToInt64(topics[1]))
+		if err != nil {
+			return err
+		}
+		claimant := soroban.ScValToString(topics[2])
+		b.Status = "Claimed"
+		b.Claimant = &claimant
+		b.ClaimBondHeld = soroban.ScValToInt64(fields["bond_amount"])
+		b.ClaimExpiresAt = soroban.ScValToInt64(fields["claim_expires_at"])
+		return idx.store.UpsertBounty(ctx, *b)
+
+	case "claim_slashed":
+		if len(topics) < 2 {
+			return nil
+		}
+		b, err := idx.store.GetBounty(ctx, soroban.ScValToInt64(topics[1]))
+		if err != nil {
+			return err
+		}
+		forfeited := soroban.ScValToInt64(fields["forfeited_bond"])
+		b.ClaimBondHeld = 0
+		b.Claimant = nil
+		b.ClaimExpiresAt = 0
+		if soroban.ScValToBool(fields["expired_bounty"]) {
+			b.Status = "Expired"
+		} else {
+			b.Status = "Open"
+			b.RewardAmount += forfeited
+		}
+		return idx.store.UpsertBounty(ctx, *b)
+
+	case "replication_submitted":
+		if len(topics) < 2 {
+			return nil
+		}
+		b, err := idx.store.GetBounty(ctx, soroban.ScValToInt64(topics[1]))
+		if err != nil {
+			return err
+		}
+		rHash := soroban.ScValToString(fields["report_hash"])
+		rURI := soroban.ScValToString(fields["report_uri"])
+		b.Status = "Submitted"
+		b.ReportHash = &rHash
+		b.ReportURI = &rURI
+		b.ReviewExpiresAt = soroban.ScValToInt64(fields["review_expires_at"])
+		return idx.store.UpsertBounty(ctx, *b)
+
+	case "verdict_cast":
+		if len(topics) < 3 {
+			return nil
+		}
+		bountyID := soroban.ScValToInt64(topics[1])
+		reviewer := soroban.ScValToString(topics[2])
+		verdict := soroban.DecodeVerdictOutcome(fields["verdict"])
+		if err := idx.store.UpsertVote(ctx, models.VerdictVote{
+			BountyID:  bountyID,
+			Reviewer:  reviewer,
+			Verdict:   verdict,
+			NotesHash: soroban.ScValToString(fields["notes_hash"]),
+			CastAt:    ts,
+		}); err != nil {
+			return err
+		}
+		b, err := idx.store.GetBounty(ctx, bountyID)
+		if err != nil {
+			return nil
+		}
+		switch verdict {
+		case "Reproduced":
+			b.ReproducedVotes++
+		case "FailedToReproduce":
+			b.FailedVotes++
+		case "Inconclusive":
+			b.InconclusiveVotes++
+		}
+		return idx.store.UpsertBounty(ctx, *b)
+
+	case "bounty_finalized":
+		if len(topics) < 2 {
+			return nil
+		}
+		b, err := idx.store.GetBounty(ctx, soroban.ScValToInt64(topics[1]))
+		if err != nil {
+			return err
+		}
+		outcome := soroban.DecodeVerdictOutcome(fields["outcome"])
+		certID := soroban.ScValToInt64(fields["certificate_id"])
+		b.Status = "Finalized"
+		b.ClaimBondHeld = 0
+		b.FinalOutcome = &outcome
+		b.CertificateID = &certID
+		return idx.store.UpsertBounty(ctx, *b)
+
+	case "submission_rejected":
+		if len(topics) < 2 {
+			return nil
+		}
+		bountyID := soroban.ScValToInt64(topics[1])
+		_ = idx.store.ClearVotes(ctx, bountyID)
+		b, err := idx.store.GetBounty(ctx, bountyID)
+		if err != nil {
+			return err
+		}
+		b.ClaimBondHeld = 0
+		b.Claimant = nil
+		b.ClaimExpiresAt = 0
+		b.ReportHash = nil
+		b.ReportURI = nil
+		b.ReviewExpiresAt = 0
+		b.ReproducedVotes = 0
+		b.FailedVotes = 0
+		b.InconclusiveVotes = 0
+		if soroban.ScValToBool(fields["reopened"]) {
+			b.Status = "Open"
+		} else {
+			b.Status = "Expired"
+		}
+		return idx.store.UpsertBounty(ctx, *b)
+
+	case "bounty_expired":
+		if len(topics) < 2 {
+			return nil
+		}
+		b, err := idx.store.GetBounty(ctx, soroban.ScValToInt64(topics[1]))
+		if err != nil {
+			return err
+		}
+		b.Status = "Expired"
+		b.ClaimBondHeld = 0
+		return idx.store.UpsertBounty(ctx, *b)
+
+	case "certificate_minted":
+		if len(topics) < 3 {
+			return nil
+		}
+		certID := soroban.ScValToInt64(topics[1])
+		bountyID := soroban.ScValToInt64(topics[2])
+		var targetURI, reportHash, reportURI string
+		if b, err := idx.store.GetBounty(ctx, bountyID); err == nil {
+			targetURI = b.RubricURI
+			if b.ReportHash != nil {
+				reportHash = *b.ReportHash
+			}
+			if b.ReportURI != nil {
+				reportURI = *b.ReportURI
+			}
+		}
+		return idx.store.UpsertCertificate(ctx, models.Certificate{
+			CertID:       certID,
+			BountyID:     bountyID,
+			ArtifactHash: soroban.ScValToString(fields["artifact_hash"]),
+			TargetURI:    targetURI,
+			ReportHash:   reportHash,
+			ReportURI:    reportURI,
+			Domain:       soroban.ScValToString(fields["domain"]),
+			Replicator:   soroban.ScValToString(fields["replicator"]),
+			Outcome:      soroban.DecodeVerdictOutcome(fields["outcome"]),
+			QuorumVotes:  int32(soroban.ScValToInt64(fields["quorum_votes"])),
+			IssuedAt:     ts,
+			Disputed:     false,
+		})
+
+	case "certificate_disputed":
+		if len(topics) < 2 {
+			return nil
+		}
+		return idx.store.SetCertificateDisputed(ctx, soroban.ScValToInt64(topics[1]), soroban.ScValToBool(fields["disputed"]))
+	}
+
+	return nil
+}
+
+func parseTimestamp(ledger uint64) int64 {
+	if ledger == 0 {
+		return time.Now().Unix()
+	}
+	return time.Now().Unix()
+}
