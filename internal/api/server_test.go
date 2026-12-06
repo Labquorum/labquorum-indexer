@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -433,5 +434,74 @@ func TestCertificatesPaginationAndFilterBounds(t *testing.T) {
 	rsResp.Body.Close()
 	if rs.AgreementRatePct != 75 || rs.VerdictsIndexed != 1 || len(rs.RecentVerdicts) != 1 {
 		t.Fatalf("unexpected reviewer stats: %+v", rs)
+	}
+}
+
+func TestBountiesCSVExportAndCommitmentsDetail(t *testing.T) {
+	st := store.NewMemoryStore()
+	ctx := context.Background()
+	_ = st.UpsertBounty(ctx, models.Bounty{
+		ID:             1,
+		Sponsor:        "GSPONSOR1",
+		Title:          `Raft, "Replicated" Lab`,
+		ArtifactHash:   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Domain:         "CS_SYS",
+		RewardAmount:   100_0000000,
+		ReviewerPool:   20_0000000,
+		RequiredQuorum: 2,
+		Status:         "Submitted",
+	})
+	_ = st.UpsertBounty(ctx, models.Bounty{
+		ID:             2,
+		Sponsor:        "GSPONSOR2",
+		Title:          "CRISPR Benchmark",
+		ArtifactHash:   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		Domain:         "BIOMED",
+		RewardAmount:   50_0000000,
+		ReviewerPool:   10_0000000,
+		RequiredQuorum: 2,
+		Status:         "Open",
+	})
+	_ = st.UpsertCommitment(ctx, models.VerdictCommitment{
+		BountyID:    1,
+		Reviewer:    "GREV_COMMIT",
+		Commitment:  "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+		CommittedAt: 1700000000,
+	})
+
+	srv := NewServer(config.Config{AllowedOrigins: "*"}, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// BountyDetail exposes pending commitment counts and records
+	dResp, err := http.Get(ts.URL + "/api/v1/bounties/1")
+	if err != nil || dResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/bounties/1 failed: %v", err)
+	}
+	var detail models.BountyDetail
+	_ = json.NewDecoder(dResp.Body).Decode(&detail)
+	dResp.Body.Close()
+	if detail.PendingCommitments != 1 || len(detail.Commitments) != 1 || detail.Commitments[0].Reviewer != "GREV_COMMIT" {
+		t.Fatalf("expected 1 commitment on BountyDetail, got %+v", detail)
+	}
+
+	// CSV export supports domain filtering and RFC-4180 quoting
+	csvResp, err := http.Get(ts.URL + "/api/v1/bounties/export.csv?domain=CS_SYS")
+	if err != nil || csvResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/bounties/export.csv failed: %v", err)
+	}
+	defer csvResp.Body.Close()
+	if ct := csvResp.Header.Get("Content-Type"); !strings.Contains(ct, "text/csv") {
+		t.Fatalf("expected text/csv content-type, got %q", ct)
+	}
+	records, err := csv.NewReader(csvResp.Body).ReadAll()
+	if err != nil {
+		t.Fatalf("parse CSV: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("expected header + 1 filtered row, got %d rows", len(records))
+	}
+	if records[0][0] != "id" || records[1][1] != `Raft, "Replicated" Lab` {
+		t.Fatalf("unexpected CSV rows: %+v", records)
 	}
 }

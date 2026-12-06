@@ -90,6 +90,37 @@ func (p *PostgresStore) SetReviewerStatus(ctx context.Context, address string, a
 	return nil
 }
 
+func (p *PostgresStore) UpdateReviewerAffiliation(ctx context.Context, address string, affiliationHash string) error {
+	tag, err := p.pool.Exec(ctx, `UPDATE reviewers SET affiliation_hash = $2, updated_at = NOW() WHERE address = $1`, address, affiliationHash)
+	if err != nil {
+		return fmt.Errorf("update reviewer affiliation: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (p *PostgresStore) IncrementReviewerStats(ctx context.Context, address string, agreed bool) error {
+	inc := int64(0)
+	if agreed {
+		inc = 1
+	}
+	tag, err := p.pool.Exec(ctx, `
+		UPDATE reviewers
+		SET verdicts_submitted = verdicts_submitted + 1,
+			quorum_agreements = quorum_agreements + $2,
+			updated_at = NOW()
+		WHERE address = $1`, address, inc)
+	if err != nil {
+		return fmt.Errorf("increment reviewer stats: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (p *PostgresStore) GetReviewer(ctx context.Context, address string) (*models.Reviewer, error) {
 	var r models.Reviewer
 	err := p.pool.QueryRow(ctx, `
@@ -337,9 +368,11 @@ func (p *PostgresStore) UpsertVote(ctx context.Context, v models.VerdictVote) er
 }
 
 func (p *PostgresStore) ClearVotes(ctx context.Context, bountyID int64) error {
-	_, err := p.pool.Exec(ctx, `DELETE FROM verdict_votes WHERE bounty_id = $1`, bountyID)
-	if err != nil {
+	if _, err := p.pool.Exec(ctx, `DELETE FROM verdict_votes WHERE bounty_id = $1`, bountyID); err != nil {
 		return fmt.Errorf("clear votes: %w", err)
+	}
+	if _, err := p.pool.Exec(ctx, `DELETE FROM verdict_commitments WHERE bounty_id = $1`, bountyID); err != nil {
+		return fmt.Errorf("clear commitments: %w", err)
 	}
 	return nil
 }
@@ -376,6 +409,48 @@ func (p *PostgresStore) ListVotesByReviewer(ctx context.Context, reviewer string
 	}
 	defer rows.Close()
 	return scanVotes(rows)
+}
+
+func (p *PostgresStore) UpsertCommitment(ctx context.Context, c models.VerdictCommitment) error {
+	_, err := p.pool.Exec(ctx, `
+		INSERT INTO verdict_commitments (bounty_id, reviewer, commitment, committed_at)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (bounty_id, reviewer) DO UPDATE SET
+			commitment = EXCLUDED.commitment,
+			committed_at = EXCLUDED.committed_at`,
+		c.BountyID, c.Reviewer, c.Commitment, c.CommittedAt)
+	if err != nil {
+		return fmt.Errorf("upsert commitment: %w", err)
+	}
+	return nil
+}
+
+func (p *PostgresStore) DeleteCommitment(ctx context.Context, bountyID int64, reviewer string) error {
+	_, err := p.pool.Exec(ctx, `DELETE FROM verdict_commitments WHERE bounty_id = $1 AND reviewer = $2`, bountyID, reviewer)
+	if err != nil {
+		return fmt.Errorf("delete commitment: %w", err)
+	}
+	return nil
+}
+
+func (p *PostgresStore) GetCommitments(ctx context.Context, bountyID int64) ([]models.VerdictCommitment, error) {
+	rows, err := p.pool.Query(ctx, `
+		SELECT bounty_id, reviewer, commitment, committed_at
+		FROM verdict_commitments WHERE bounty_id = $1 ORDER BY committed_at ASC, reviewer ASC`, bountyID)
+	if err != nil {
+		return nil, fmt.Errorf("get commitments: %w", err)
+	}
+	defer rows.Close()
+
+	var out []models.VerdictCommitment
+	for rows.Next() {
+		var c models.VerdictCommitment
+		if err := rows.Scan(&c.BountyID, &c.Reviewer, &c.Commitment, &c.CommittedAt); err != nil {
+			return nil, fmt.Errorf("scan commitment: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 func (p *PostgresStore) UpsertCertificate(ctx context.Context, c models.Certificate) error {

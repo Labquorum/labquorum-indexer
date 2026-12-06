@@ -407,3 +407,86 @@ func TestIndexerRunGracefulShutdown(t *testing.T) {
 		t.Fatal("Indexer.Run did not exit cleanly after context cancellation")
 	}
 }
+
+func TestIndexerCommitRevealAndAffiliationEvents(t *testing.T) {
+	st := store.NewMemoryStore()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	idx := New(soroban.NewRPCClient("http://localhost"), st, nil, 0, time.Second, logger)
+	ctx := context.Background()
+
+	hash := make([]byte, 32)
+	hash[0] = 0x33
+	newAff := make([]byte, 32)
+	newAff[0] = 0x99
+	commit := make([]byte, 32)
+	commit[0] = 0xaa
+
+	_ = idx.ApplyDecodedEvent(ctx, 300, []xdr.ScVal{
+		sym("reviewer_registered"),
+		strv("GREV_CR1"),
+		sym("CS_SYS"),
+	}, mapv(xdr.ScMapEntry{Key: sym("affiliation_hash"), Val: bytesv(hash)}))
+
+	if err := idx.ApplyDecodedEvent(ctx, 301, []xdr.ScVal{
+		sym("reviewer_affiliation_updated"),
+		strv("GREV_CR1"),
+	}, mapv(xdr.ScMapEntry{Key: sym("affiliation_hash"), Val: bytesv(newAff)})); err != nil {
+		t.Fatalf("reviewer_affiliation_updated: %v", err)
+	}
+	rev, _ := st.GetReviewer(ctx, "GREV_CR1")
+	if rev.AffiliationHash[:2] != "99" {
+		t.Fatalf("expected updated affiliation hash, got %q", rev.AffiliationHash)
+	}
+
+	_ = idx.ApplyDecodedEvent(ctx, 302, []xdr.ScVal{
+		sym("bounty_created"),
+		u64v(10),
+		strv("GSPONSOR"),
+	}, mapv(
+		xdr.ScMapEntry{Key: sym("domain"), Val: sym("CS_SYS")},
+		xdr.ScMapEntry{Key: sym("artifact_hash"), Val: bytesv(hash)},
+		xdr.ScMapEntry{Key: sym("reward_amount"), Val: i128v(50_0000000)},
+		xdr.ScMapEntry{Key: sym("reviewer_pool"), Val: i128v(10_0000000)},
+		xdr.ScMapEntry{Key: sym("required_quorum"), Val: u32v(1)},
+		xdr.ScMapEntry{Key: sym("claim_deadline"), Val: u64v(2000000)},
+	))
+
+	if err := idx.ApplyDecodedEvent(ctx, 303, []xdr.ScVal{
+		sym("verdict_committed"),
+		u64v(10),
+		strv("GREV_CR1"),
+	}, mapv(xdr.ScMapEntry{Key: sym("commitment"), Val: bytesv(commit)})); err != nil {
+		t.Fatalf("verdict_committed: %v", err)
+	}
+	commits, _ := st.GetCommitments(ctx, 10)
+	if len(commits) != 1 || commits[0].Reviewer != "GREV_CR1" {
+		t.Fatalf("expected 1 pending commitment, got %+v", commits)
+	}
+
+	// Reveal emits verdict_cast which deletes the pending commitment
+	_ = idx.ApplyDecodedEvent(ctx, 304, []xdr.ScVal{
+		sym("verdict_cast"),
+		u64v(10),
+		strv("GREV_CR1"),
+	}, mapv(
+		xdr.ScMapEntry{Key: sym("verdict"), Val: sym("Reproduced")},
+		xdr.ScMapEntry{Key: sym("notes_hash"), Val: bytesv(hash)},
+	))
+	commitsAfterReveal, _ := st.GetCommitments(ctx, 10)
+	if len(commitsAfterReveal) != 0 {
+		t.Fatalf("expected commitment removed after reveal, got %+v", commitsAfterReveal)
+	}
+
+	// Finalizing updates reviewer stats
+	_ = idx.ApplyDecodedEvent(ctx, 305, []xdr.ScVal{
+		sym("bounty_finalized"),
+		u64v(10),
+	}, mapv(
+		xdr.ScMapEntry{Key: sym("outcome"), Val: sym("Reproduced")},
+		xdr.ScMapEntry{Key: sym("certificate_id"), Val: u64v(99)},
+	))
+	revAfter, _ := st.GetReviewer(ctx, "GREV_CR1")
+	if revAfter.VerdictsSubmitted != 1 || revAfter.QuorumAgreements != 1 {
+		t.Fatalf("expected updated reviewer stats (1/1), got %+v", revAfter)
+	}
+}

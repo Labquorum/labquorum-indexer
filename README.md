@@ -18,14 +18,24 @@ It polls `getEvents` from Soroban RPC for `bounty_escrow`, `reviewer_registry`, 
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/health` | Service status, last indexed ledger, contract IDs |
+| `GET` | `/metrics` | Prometheus metrics for sync lag, errors, and escrow totals |
+| `GET` | `/openapi.yaml` | OpenAPI 3.1 specification |
+| `GET` | `/docs` | Interactive Scalar OpenAPI documentation explorer |
 | `GET` | `/api/v1/stats` | Protocol totals (bounties, certificates, escrowed USDC, reviewers) |
 | `GET` | `/api/v1/bounties` | List bounties (`status`, `domain`, `sponsor`, `claimant`, `limit`, `offset`) |
-| `GET` | `/api/v1/bounties/{id}` | Full bounty state, reviewer votes, certificate, rubric metadata |
+| `GET` | `/api/v1/bounties/search` | Search bounties by title, artifact hash, domain, DOI, or summary |
+| `GET` | `/api/v1/bounties/export.csv` | Export filtered bounty ledger as RFC-4180 CSV |
+| `GET` | `/api/v1/bounties/{id}` | Full bounty state, votes, pending commitments, certificate, metadata |
 | `POST` | `/api/v1/bounties/metadata` | Attach DOI, repository URL, and reproduction summary |
-| `GET` | `/api/v1/certificates` | List minted replication certificates (`limit`, `offset`) |
+| `GET` | `/api/v1/certificates` | List minted replication certificates (`artifact_hash`, `domain`, `limit`, `offset`) |
 | `GET` | `/api/v1/certificates/feed.json` | JSON Feed 1.1 of latest 50 replication certificates |
+| `GET` | `/api/v1/certificates/feed.xml` | Atom 1.0 XML feed of latest 50 replication certificates |
+| `GET` | `/api/v1/certificates/{id}` | Get single replication certificate by ID |
 | `GET` | `/api/v1/certificates/by-artifact/{hash}` | Look up certificates by 64-char artifact SHA-256 |
 | `GET` | `/api/v1/reviewers` | List accredited domain reviewers |
+| `GET` | `/api/v1/reviewers/{address}` | Get reviewer profile by Stellar address |
+| `GET` | `/api/v1/reviewers/{address}/stats` | Reviewer agreement rate and recent verdict projections |
+| `GET` | `/api/v1/stewards` | List active delegated institutional domain stewards |
 | `POST` | `/api/v1/verify-artifact` | Compute SHA-256 and check matching replication certificates |
 
 ## Quick Start
@@ -34,6 +44,13 @@ It polls `getEvents` from Soroban RPC for `bounty_escrow`, `reviewer_registry`, 
 cp .env.example .env
 go test -race -v ./...
 go run ./cmd/server
+```
+
+Run PostgreSQL store integration tests against a local or ephemeral Postgres instance:
+
+```bash
+TEST_DATABASE_URL="postgres://labquorum:labquorum@localhost:5432/labquorum?sslmode=disable" \
+  go test -tags=integration -race -v ./internal/store/...
 ```
 
 ## Related Repositories

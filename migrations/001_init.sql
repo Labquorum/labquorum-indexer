@@ -58,6 +58,14 @@ CREATE TABLE IF NOT EXISTS verdict_votes (
     PRIMARY KEY (bounty_id, reviewer)
 );
 
+CREATE TABLE IF NOT EXISTS verdict_commitments (
+    bounty_id BIGINT NOT NULL REFERENCES bounties(id) ON DELETE CASCADE,
+    reviewer TEXT NOT NULL,
+    commitment TEXT NOT NULL,
+    committed_at BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (bounty_id, reviewer)
+);
+
 CREATE TABLE IF NOT EXISTS certificates (
     cert_id BIGINT PRIMARY KEY,
     bounty_id BIGINT NOT NULL,

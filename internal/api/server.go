@@ -2,6 +2,7 @@ package api
 
 import (
 	"crypto/sha256"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
@@ -69,6 +70,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	s.mux.HandleFunc("GET /api/v1/bounties", s.handleListBounties)
 	s.mux.HandleFunc("GET /api/v1/bounties/search", s.handleSearchBounties)
+	s.mux.HandleFunc("GET /api/v1/bounties/export.csv", s.handleExportBountiesCSV)
 	s.mux.HandleFunc("GET /api/v1/bounties/{id}", s.handleGetBounty)
 	s.mux.HandleFunc("POST /api/v1/bounties/metadata", s.handleUpsertMetadata)
 	s.mux.HandleFunc("GET /api/v1/certificates", s.handleListCertificates)
@@ -249,6 +251,84 @@ func (s *Server) handleSearchBounties(w http.ResponseWriter, r *http.Request) {
 	s.writePaginatedBounties(w, r, bounties, term)
 }
 
+func (s *Server) handleExportBountiesCSV(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	filter := store.BountyFilter{
+		Status:   q.Get("status"),
+		Domain:   q.Get("domain"),
+		Sponsor:  q.Get("sponsor"),
+		Claimant: q.Get("claimant"),
+	}
+	term := strings.TrimSpace(q.Get("q"))
+
+	var (
+		bounties []models.Bounty
+		err      error
+	)
+	if term != "" {
+		bounties, err = s.store.SearchBounties(r.Context(), term, filter)
+	} else {
+		bounties, err = s.store.ListBounties(r.Context(), filter)
+	}
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to export bounties")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="labquorum-bounties.csv"`)
+	w.WriteHeader(http.StatusOK)
+
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{
+		"id", "title", "domain", "status", "sponsor", "claimant",
+		"reward_stroops", "reviewer_pool_stroops", "claim_bond_held_stroops",
+		"required_quorum", "reproduced_votes", "failed_votes", "inconclusive_votes",
+		"final_outcome", "certificate_id", "artifact_hash", "report_uri",
+		"claim_deadline", "created_at",
+	})
+	for _, b := range bounties {
+		claimant := ""
+		if b.Claimant != nil {
+			claimant = *b.Claimant
+		}
+		finalOutcome := ""
+		if b.FinalOutcome != nil {
+			finalOutcome = *b.FinalOutcome
+		}
+		certID := ""
+		if b.CertificateID != nil {
+			certID = strconv.FormatInt(*b.CertificateID, 10)
+		}
+		reportURI := ""
+		if b.ReportURI != nil {
+			reportURI = *b.ReportURI
+		}
+		_ = cw.Write([]string{
+			strconv.FormatInt(b.ID, 10),
+			b.Title,
+			b.Domain,
+			b.Status,
+			b.Sponsor,
+			claimant,
+			strconv.FormatInt(b.RewardAmount, 10),
+			strconv.FormatInt(b.ReviewerPool, 10),
+			strconv.FormatInt(b.ClaimBondHeld, 10),
+			strconv.FormatInt(int64(b.RequiredQuorum), 10),
+			strconv.FormatInt(int64(b.ReproducedVotes), 10),
+			strconv.FormatInt(int64(b.FailedVotes), 10),
+			strconv.FormatInt(int64(b.InconclusiveVotes), 10),
+			finalOutcome,
+			certID,
+			b.ArtifactHash,
+			reportURI,
+			strconv.FormatInt(b.ClaimDeadline, 10),
+			strconv.FormatInt(b.CreatedAt, 10),
+		})
+	}
+	cw.Flush()
+}
+
 func (s *Server) handleGetBounty(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -266,11 +346,13 @@ func (s *Server) handleGetBounty(w http.ResponseWriter, r *http.Request) {
 	}
 
 	votes, err := s.store.GetVotes(r.Context(), id)
-	if err != nil {
+	if err != nil || votes == nil {
 		votes = []models.VerdictVote{}
 	}
-	if votes == nil {
-		votes = []models.VerdictVote{}
+
+	commitments, err := s.store.GetCommitments(r.Context(), id)
+	if err != nil || commitments == nil {
+		commitments = []models.VerdictCommitment{}
 	}
 
 	var cert *models.Certificate
@@ -283,10 +365,12 @@ func (s *Server) handleGetBounty(w http.ResponseWriter, r *http.Request) {
 	meta, _ := s.store.GetMetadata(r.Context(), bounty.ArtifactHash)
 
 	s.writeJSON(w, http.StatusOK, models.BountyDetail{
-		Bounty:      *bounty,
-		Votes:       votes,
-		Certificate: cert,
-		Metadata:    meta,
+		Bounty:             *bounty,
+		Votes:              votes,
+		Commitments:        commitments,
+		PendingCommitments: len(commitments),
+		Certificate:        cert,
+		Metadata:           meta,
 	})
 }
 

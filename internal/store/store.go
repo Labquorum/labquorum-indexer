@@ -27,6 +27,8 @@ type Store interface {
 
 	UpsertReviewer(ctx context.Context, r models.Reviewer) error
 	SetReviewerStatus(ctx context.Context, address string, active bool) error
+	UpdateReviewerAffiliation(ctx context.Context, address string, affiliationHash string) error
+	IncrementReviewerStats(ctx context.Context, address string, agreed bool) error
 	GetReviewer(ctx context.Context, address string) (*models.Reviewer, error)
 	ListReviewers(ctx context.Context, domain string, activeOnly bool) ([]models.Reviewer, error)
 	SetDomainSteward(ctx context.Context, domain string, steward string, updatedAt int64) error
@@ -41,6 +43,10 @@ type Store interface {
 	ClearVotes(ctx context.Context, bountyID int64) error
 	GetVotes(ctx context.Context, bountyID int64) ([]models.VerdictVote, error)
 	ListVotesByReviewer(ctx context.Context, reviewer string) ([]models.VerdictVote, error)
+
+	UpsertCommitment(ctx context.Context, c models.VerdictCommitment) error
+	DeleteCommitment(ctx context.Context, bountyID int64, reviewer string) error
+	GetCommitments(ctx context.Context, bountyID int64) ([]models.VerdictCommitment, error)
 
 	UpsertCertificate(ctx context.Context, c models.Certificate) error
 	SetCertificateDisputed(ctx context.Context, certID int64, disputed bool) error

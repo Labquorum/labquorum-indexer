@@ -16,6 +16,7 @@ type MemoryStore struct {
 	stewards     map[string]models.DomainSteward
 	bounties     map[int64]models.Bounty
 	votes        map[int64]map[string]models.VerdictVote
+	commitments  map[int64]map[string]models.VerdictCommitment
 	certificates map[int64]models.Certificate
 	metadata     map[string]models.BountyMetadata
 }
@@ -26,6 +27,7 @@ func NewMemoryStore() *MemoryStore {
 		stewards:     make(map[string]models.DomainSteward),
 		bounties:     make(map[int64]models.Bounty),
 		votes:        make(map[int64]map[string]models.VerdictVote),
+		commitments:  make(map[int64]map[string]models.VerdictCommitment),
 		certificates: make(map[int64]models.Certificate),
 		metadata:     make(map[string]models.BountyMetadata),
 	}
@@ -61,6 +63,33 @@ func (m *MemoryStore) SetReviewerStatus(_ context.Context, address string, activ
 		return ErrNotFound
 	}
 	r.Active = active
+	m.reviewers[address] = r
+	return nil
+}
+
+func (m *MemoryStore) UpdateReviewerAffiliation(_ context.Context, address string, affiliationHash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.reviewers[address]
+	if !ok {
+		return ErrNotFound
+	}
+	r.AffiliationHash = affiliationHash
+	m.reviewers[address] = r
+	return nil
+}
+
+func (m *MemoryStore) IncrementReviewerStats(_ context.Context, address string, agreed bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.reviewers[address]
+	if !ok {
+		return ErrNotFound
+	}
+	r.VerdictsSubmitted++
+	if agreed {
+		r.QuorumAgreements++
+	}
 	m.reviewers[address] = r
 	return nil
 }
@@ -208,6 +237,7 @@ func (m *MemoryStore) ClearVotes(_ context.Context, bountyID int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.votes, bountyID)
+	delete(m.commitments, bountyID)
 	return nil
 }
 
@@ -233,6 +263,42 @@ func (m *MemoryStore) ListVotesByReviewer(_ context.Context, reviewer string) ([
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CastAt > out[j].CastAt })
+	return out, nil
+}
+
+func (m *MemoryStore) UpsertCommitment(_ context.Context, c models.VerdictCommitment) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.commitments[c.BountyID] == nil {
+		m.commitments[c.BountyID] = make(map[string]models.VerdictCommitment)
+	}
+	m.commitments[c.BountyID][c.Reviewer] = c
+	return nil
+}
+
+func (m *MemoryStore) DeleteCommitment(_ context.Context, bountyID int64, reviewer string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if byRev := m.commitments[bountyID]; byRev != nil {
+		delete(byRev, reviewer)
+	}
+	return nil
+}
+
+func (m *MemoryStore) GetCommitments(_ context.Context, bountyID int64) ([]models.VerdictCommitment, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	byRev := m.commitments[bountyID]
+	out := make([]models.VerdictCommitment, 0, len(byRev))
+	for _, c := range byRev {
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CommittedAt != out[j].CommittedAt {
+			return out[i].CommittedAt < out[j].CommittedAt
+		}
+		return out[i].Reviewer < out[j].Reviewer
+	})
 	return out, nil
 }
 

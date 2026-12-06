@@ -52,6 +52,13 @@ type VerdictVote struct {
 	CastAt    int64  `json:"cast_at"`
 }
 
+type VerdictCommitment struct {
+	BountyID    int64  `json:"bounty_id"`
+	Reviewer    string `json:"reviewer"`
+	Commitment  string `json:"commitment"`
+	CommittedAt int64  `json:"committed_at"`
+}
+
 type Certificate struct {
 	CertID       int64  `json:"cert_id"`
 	BountyID     int64  `json:"bounty_id"`
@@ -77,10 +84,12 @@ type BountyMetadata struct {
 }
 
 type BountyDetail struct {
-	Bounty      Bounty          `json:"bounty"`
-	Votes       []VerdictVote   `json:"votes"`
-	Certificate *Certificate    `json:"certificate,omitempty"`
-	Metadata    *BountyMetadata `json:"metadata,omitempty"`
+	Bounty             Bounty              `json:"bounty"`
+	Votes              []VerdictVote       `json:"votes"`
+	Commitments        []VerdictCommitment `json:"commitments"`
+	PendingCommitments int                 `json:"pending_commitments"`
+	Certificate        *Certificate        `json:"certificate,omitempty"`
+	Metadata           *BountyMetadata     `json:"metadata,omitempty"`
 }
 
 type ProtocolStats struct {

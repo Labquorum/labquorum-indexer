@@ -272,6 +272,12 @@ func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics
 		}
 		return idx.store.SetReviewerStatus(ctx, soroban.ScValToString(topics[1]), soroban.ScValToBool(fields["active"]))
 
+	case "reviewer_affiliation_updated":
+		if len(topics) < 2 {
+			return nil
+		}
+		return idx.store.UpdateReviewerAffiliation(ctx, soroban.ScValToString(topics[1]), soroban.ScValToString(fields["affiliation_hash"]))
+
 	case "steward_updated":
 		if len(topics) < 2 {
 			return nil
@@ -400,6 +406,17 @@ func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics
 		b.ReviewExpiresAt = soroban.ScValToInt64(fields["review_expires_at"])
 		return idx.store.UpsertBounty(ctx, *b)
 
+	case "verdict_committed":
+		if len(topics) < 3 {
+			return nil
+		}
+		return idx.store.UpsertCommitment(ctx, models.VerdictCommitment{
+			BountyID:    soroban.ScValToInt64(topics[1]),
+			Reviewer:    soroban.ScValToString(topics[2]),
+			Commitment:  soroban.ScValToString(fields["commitment"]),
+			CommittedAt: ts,
+		})
+
 	case "verdict_cast":
 		if len(topics) < 3 {
 			return nil
@@ -416,6 +433,7 @@ func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics
 		}); err != nil {
 			return err
 		}
+		_ = idx.store.DeleteCommitment(ctx, bountyID, reviewer)
 		b, err := idx.store.GetBounty(ctx, bountyID)
 		if err != nil {
 			return nil
@@ -434,7 +452,8 @@ func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics
 		if len(topics) < 2 {
 			return nil
 		}
-		b, err := idx.store.GetBounty(ctx, soroban.ScValToInt64(topics[1]))
+		bountyID := soroban.ScValToInt64(topics[1])
+		b, err := idx.store.GetBounty(ctx, bountyID)
 		if err != nil {
 			return err
 		}
@@ -444,6 +463,11 @@ func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics
 		b.ClaimBondHeld = 0
 		b.FinalOutcome = &outcome
 		b.CertificateID = &certID
+		if votes, vErr := idx.store.GetVotes(ctx, bountyID); vErr == nil {
+			for _, v := range votes {
+				_ = idx.store.IncrementReviewerStats(ctx, v.Reviewer, v.Verdict == outcome)
+			}
+		}
 		return idx.store.UpsertBounty(ctx, *b)
 
 	case "submission_rejected":
@@ -451,6 +475,11 @@ func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics
 			return nil
 		}
 		bountyID := soroban.ScValToInt64(topics[1])
+		if votes, vErr := idx.store.GetVotes(ctx, bountyID); vErr == nil {
+			for _, v := range votes {
+				_ = idx.store.IncrementReviewerStats(ctx, v.Reviewer, v.Verdict == "Inconclusive")
+			}
+		}
 		_ = idx.store.ClearVotes(ctx, bountyID)
 		b, err := idx.store.GetBounty(ctx, bountyID)
 		if err != nil {
