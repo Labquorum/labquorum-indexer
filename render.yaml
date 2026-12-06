@@ -7,27 +7,33 @@ services:
     envVars:
       - key: PORT
         value: "8080"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: labquorum-db
+          property: connectionString
       - key: SOROBAN_RPC_URL
         value: https://soroban-testnet.stellar.org
       - key: HORIZON_URL
         value: https://horizon-testnet.stellar.org
       - key: STELLAR_NETWORK_PASSPHRASE
-        value: "Test SDF Network ; September 2015"
-      - key: DATABASE_URL
-        fromDatabase:
-          name: labquorum-db
-          property: connectionString
+        value: Test SDF Network ; September 2015
       - key: REVIEWER_REGISTRY_CONTRACT_ID
-        sync: false
+        value: CB5K73PKOA7ODCNP53PS64ME5R4VFKILT577IKTNNKSQRP344AFHWOCF
       - key: REPLICATION_REGISTRY_CONTRACT_ID
-        sync: false
+        value: CDAP3W3VQTTBBPE5VIS3POKPBPHALF26KYJUPCCBPRNXBLQHT5GHHFDV
       - key: BOUNTY_ESCROW_CONTRACT_ID
-        sync: false
+        value: CDOM3BBCQ3PAODJLF77S4D2VUCYPWKS5LJ47ERNH7CB65KX7RHZZNNLT
       - key: TEST_FAUCET_CONTRACT_ID
-        sync: false
+        value: CALUO3SDSOKJVAJXOIU2F4RUB74GXRU427RKNIOCZHADWE3EDJPGHEGX
       - key: ALLOWED_ORIGINS
         value: "*"
+      - key: POST_RATE_LIMIT_PER_MIN
+        value: "30"
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
 
 databases:
   - name: labquorum-db
     plan: free
+    databaseName: labquorum
+    user: labquorum

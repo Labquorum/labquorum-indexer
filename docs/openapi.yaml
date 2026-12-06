@@ -133,6 +133,14 @@ paths:
       responses:
         "200":
           description: Reviewer JSON
+  /api/v1/reviewers/{address}/stats:
+    get:
+      summary: Get reviewer agreement rate and recent verdict projections
+      parameters:
+        - { name: address, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: ReviewerStats JSON
   /api/v1/stewards:
     get:
       summary: List active delegated institutional domain stewards
