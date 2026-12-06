@@ -1,0 +1,305 @@
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/smog123/labquorum-indexer/internal/config"
+	"github.com/smog123/labquorum-indexer/internal/models"
+	"github.com/smog123/labquorum-indexer/internal/store"
+)
+
+type Server struct {
+	cfg    config.Config
+	store  store.Store
+	logger *slog.Logger
+	mux    *http.ServeMux
+}
+
+func NewServer(cfg config.Config, st store.Store, logger *slog.Logger) *Server {
+	s := &Server{
+		cfg:    cfg,
+		store:  st,
+		logger: logger,
+		mux:    http.NewServeMux(),
+	}
+	s.routes()
+	return s
+}
+
+func (s *Server) Handler() http.Handler {
+	return s.withCORS(s.mux)
+}
+
+func (s *Server) routes() {
+	s.mux.HandleFunc("GET /health", s.handleHealth)
+	s.mux.HandleFunc("GET /api/v1/stats", s.handleStats)
+	s.mux.HandleFunc("GET /api/v1/bounties", s.handleListBounties)
+	s.mux.HandleFunc("GET /api/v1/bounties/{id}", s.handleGetBounty)
+	s.mux.HandleFunc("POST /api/v1/bounties/metadata", s.handleUpsertMetadata)
+	s.mux.HandleFunc("GET /api/v1/certificates", s.handleListCertificates)
+	s.mux.HandleFunc("GET /api/v1/certificates/{id}", s.handleGetCertificate)
+	s.mux.HandleFunc("GET /api/v1/certificates/by-artifact/{hash}", s.handleCertsByArtifact)
+	s.mux.HandleFunc("GET /api/v1/reviewers", s.handleListReviewers)
+	s.mux.HandleFunc("GET /api/v1/reviewers/{address}", s.handleGetReviewer)
+	s.mux.HandleFunc("POST /api/v1/verify-artifact", s.handleVerifyArtifact)
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	lastLedger, _ := s.store.GetLastLedger(r.Context())
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"status":      "ok",
+		"service":     "labquorum-indexer",
+		"last_ledger": lastLedger,
+		"contracts": map[string]string{
+			"reviewer_registry":    s.cfg.ReviewerRegistryContract,
+			"replication_registry": s.cfg.ReplicationRegistryContract,
+			"bounty_escrow":        s.cfg.BountyEscrowContract,
+			"test_faucet":          s.cfg.TestFaucetContract,
+		},
+	})
+}
+
+func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	stats, err := s.store.GetStats(r.Context())
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to load stats")
+		return
+	}
+	s.writeJSON(w, http.StatusOK, stats)
+}
+
+func (s *Server) handleListBounties(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	bounties, err := s.store.ListBounties(r.Context(), store.BountyFilter{
+		Status:   q.Get("status"),
+		Domain:   q.Get("domain"),
+		Sponsor:  q.Get("sponsor"),
+		Claimant: q.Get("claimant"),
+	})
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to list bounties")
+		return
+	}
+	if bounties == nil {
+		bounties = []models.Bounty{}
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"bounties": bounties})
+}
+
+func (s *Server) handleGetBounty(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		s.writeError(w, http.StatusBadRequest, "invalid bounty id")
+		return
+	}
+	bounty, err := s.store.GetBounty(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		s.writeError(w, http.StatusNotFound, "bounty not found")
+		return
+	}
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to load bounty")
+		return
+	}
+
+	votes, err := s.store.GetVotes(r.Context(), id)
+	if err != nil {
+		votes = []models.VerdictVote{}
+	}
+	if votes == nil {
+		votes = []models.VerdictVote{}
+	}
+
+	var cert *models.Certificate
+	if bounty.CertificateID != nil {
+		if c, err := s.store.GetCertificate(r.Context(), *bounty.CertificateID); err == nil {
+			cert = c
+		}
+	}
+
+	meta, _ := s.store.GetMetadata(r.Context(), bounty.ArtifactHash)
+
+	s.writeJSON(w, http.StatusOK, models.BountyDetail{
+		Bounty:      *bounty,
+		Votes:       votes,
+		Certificate: cert,
+		Metadata:    meta,
+	})
+}
+
+type metadataRequest struct {
+	ArtifactHash      string `json:"artifact_hash"`
+	DOI               string `json:"doi"`
+	RepoURL           string `json:"repo_url"`
+	Summary           string `json:"summary"`
+	ReproductionSteps string `json:"reproduction_steps"`
+}
+
+func (s *Server) handleUpsertMetadata(w http.ResponseWriter, r *http.Request) {
+	var req metadataRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		s.writeError(w, http.StatusBadRequest, "invalid json payload")
+		return
+	}
+	hash := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(req.ArtifactHash)), "0x")
+	if len(hash) != 64 {
+		s.writeError(w, http.StatusBadRequest, "artifact_hash must be 64 hex characters")
+		return
+	}
+	if _, err := hex.DecodeString(hash); err != nil {
+		s.writeError(w, http.StatusBadRequest, "artifact_hash must be valid hex")
+		return
+	}
+	meta := models.BountyMetadata{
+		ArtifactHash:      hash,
+		DOI:               strings.TrimSpace(req.DOI),
+		RepoURL:           strings.TrimSpace(req.RepoURL),
+		Summary:           strings.TrimSpace(req.Summary),
+		ReproductionSteps: strings.TrimSpace(req.ReproductionSteps),
+		CreatedAt:         time.Now().UTC(),
+	}
+	if err := s.store.UpsertMetadata(r.Context(), meta); err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to save metadata")
+		return
+	}
+	s.writeJSON(w, http.StatusCreated, meta)
+}
+
+func (s *Server) handleListCertificates(w http.ResponseWriter, r *http.Request) {
+	hash := strings.TrimPrefix(strings.ToLower(r.URL.Query().Get("artifact_hash")), "0x")
+	certs, err := s.store.ListCertificates(r.Context(), hash)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to list certificates")
+		return
+	}
+	if certs == nil {
+		certs = []models.Certificate{}
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"certificates": certs})
+}
+
+func (s *Server) handleGetCertificate(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		s.writeError(w, http.StatusBadRequest, "invalid certificate id")
+		return
+	}
+	cert, err := s.store.GetCertificate(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		s.writeError(w, http.StatusNotFound, "certificate not found")
+		return
+	}
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to load certificate")
+		return
+	}
+	s.writeJSON(w, http.StatusOK, cert)
+}
+
+func (s *Server) handleCertsByArtifact(w http.ResponseWriter, r *http.Request) {
+	hash := strings.TrimPrefix(strings.ToLower(r.PathValue("hash")), "0x")
+	certs, err := s.store.ListCertificates(r.Context(), hash)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to query certificates")
+		return
+	}
+	if certs == nil {
+		certs = []models.Certificate{}
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"artifact_hash": hash,
+		"certificates":  certs,
+	})
+}
+
+func (s *Server) handleListReviewers(w http.ResponseWriter, r *http.Request) {
+	domain := r.URL.Query().Get("domain")
+	activeOnly := r.URL.Query().Get("active") == "true"
+	reviewers, err := s.store.ListReviewers(r.Context(), domain, activeOnly)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to list reviewers")
+		return
+	}
+	if reviewers == nil {
+		reviewers = []models.Reviewer{}
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"reviewers": reviewers})
+}
+
+func (s *Server) handleGetReviewer(w http.ResponseWriter, r *http.Request) {
+	addr := r.PathValue("address")
+	rev, err := s.store.GetReviewer(r.Context(), addr)
+	if errors.Is(err, store.ErrNotFound) {
+		s.writeError(w, http.StatusNotFound, "reviewer not found")
+		return
+	}
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to load reviewer")
+		return
+	}
+	s.writeJSON(w, http.StatusOK, rev)
+}
+
+type verifyArtifactRequest struct {
+	Content string `json:"content"`
+}
+
+func (s *Server) handleVerifyArtifact(w http.ResponseWriter, r *http.Request) {
+	var req verifyArtifactRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&req); err != nil {
+		s.writeError(w, http.StatusBadRequest, "invalid json payload")
+		return
+	}
+	if strings.TrimSpace(req.Content) == "" {
+		s.writeError(w, http.StatusBadRequest, "content is required")
+		return
+	}
+	sum := sha256.Sum256([]byte(req.Content))
+	digest := hex.EncodeToString(sum[:])
+	certs, _ := s.store.ListCertificates(r.Context(), digest)
+	if certs == nil {
+		certs = []models.Certificate{}
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"sha256":             digest,
+		"matching_certs":     len(certs),
+		"certificates":       certs,
+	})
+}
+
+func (s *Server) writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		s.logger.Error("encode response", "error", err)
+	}
+}
+
+func (s *Server) writeError(w http.ResponseWriter, status int, msg string) {
+	s.writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func (s *Server) withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := s.cfg.AllowedOrigins
+		if origin == "" {
+			origin = "*"
+		}
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
