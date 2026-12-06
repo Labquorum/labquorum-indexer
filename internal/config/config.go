@@ -7,18 +7,18 @@ import (
 )
 
 type Config struct {
-	Port                      string
-	DatabaseURL               string
-	SorobanRPCURL             string
-	HorizonURL                string
-	NetworkPassphrase         string
-	ReviewerRegistryContract  string
+	Port                        string
+	DatabaseURL                 string
+	SorobanRPCURL               string
+	HorizonURL                  string
+	NetworkPassphrase           string
+	ReviewerRegistryContract    string
 	ReplicationRegistryContract string
-	BountyEscrowContract      string
-	TestFaucetContract        string
-	StartLedger               uint64
-	PollInterval              time.Duration
-	AllowedOrigins            string
+	BountyEscrowContract        string
+	TestFaucetContract          string
+	StartLedger                 uint64
+	PollInterval                time.Duration
+	AllowedOrigins              string
 }
 
 func Load() Config {

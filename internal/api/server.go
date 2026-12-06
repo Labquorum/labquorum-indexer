@@ -329,9 +329,9 @@ func (s *Server) handleVerifyArtifact(w http.ResponseWriter, r *http.Request) {
 		certs = []models.Certificate{}
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{
-		"sha256":             digest,
-		"matching_certs":     len(certs),
-		"certificates":       certs,
+		"sha256":         digest,
+		"matching_certs": len(certs),
+		"certificates":   certs,
 	})
 }
 
