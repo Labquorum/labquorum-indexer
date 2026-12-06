@@ -1,13 +1,13 @@
 <p align="center">
-  <a href="https://github.com/smog123/labquorum-indexer/actions/workflows/ci.yml">
-    <img src="https://github.com/smog123/labquorum-indexer/actions/workflows/ci.yml/badge.svg" alt="CI" />
+  <a href="https://github.com/Labquorum/labquorum-indexer/actions/workflows/ci.yml">
+    <img src="https://github.com/Labquorum/labquorum-indexer/actions/workflows/ci.yml/badge.svg" alt="CI" />
   </a>
   <img src="https://img.shields.io/badge/go-1.25-00ADD8" alt="Go 1.25" />
   <img src="https://img.shields.io/badge/postgres-pgx%2Fv5-336791" alt="PostgreSQL" />
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache 2.0" />
 </p>
 
-# LabQuorum — Indexer & API | [Documentation](https://smog123.github.io/labquorum-web/)
+# LabQuorum — Indexer & API | [Documentation](https://labquorum.github.io/labquorum-web/)
 
 Go Soroban RPC event indexer, PostgreSQL persistence layer, and REST API for the **LabQuorum** open-science replication protocol on Stellar.
 
@@ -37,8 +37,8 @@ go run ./cmd/server
 
 ## Related Repositories
 
-- [`labquorum-contracts`](https://github.com/smog123/labquorum-contracts) — Rust / Soroban smart contracts
-- [`labquorum-web`](https://github.com/smog123/labquorum-web) — TypeScript SDK (`@labquorum/sdk`), Next.js app, and documentation
+- [`labquorum-contracts`](https://github.com/Labquorum/labquorum-contracts) — Rust / Soroban smart contracts
+- [`labquorum-web`](https://github.com/Labquorum/labquorum-web) — TypeScript SDK (`@labquorum/sdk`), Next.js app, and documentation
 
 ## Maintainers
 
@@ -50,6 +50,6 @@ go run ./cmd/server
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
-<a href="https://github.com/smog123/labquorum-indexer/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=smog123/labquorum-indexer" alt="Contributors" />
+<a href="https://github.com/Labquorum/labquorum-indexer/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=Labquorum/labquorum-indexer" alt="Contributors" />
 </a>

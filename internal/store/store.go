@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/smog123/labquorum-indexer/internal/models"
+	"github.com/Labquorum/labquorum-indexer/internal/models"
 )
 
 var ErrNotFound = errors.New("record not found")

@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/smog123/labquorum-indexer/internal/models"
+	"github.com/Labquorum/labquorum-indexer/internal/models"
 )
 
 type PostgresStore struct {

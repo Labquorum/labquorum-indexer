@@ -7,9 +7,9 @@ import (
 
 	"github.com/stellar/go-stellar-sdk/xdr"
 
-	"github.com/smog123/labquorum-indexer/internal/models"
-	"github.com/smog123/labquorum-indexer/internal/soroban"
-	"github.com/smog123/labquorum-indexer/internal/store"
+	"github.com/Labquorum/labquorum-indexer/internal/models"
+	"github.com/Labquorum/labquorum-indexer/internal/soroban"
+	"github.com/Labquorum/labquorum-indexer/internal/store"
 )
 
 type Indexer struct {

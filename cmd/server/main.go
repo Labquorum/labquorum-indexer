@@ -10,12 +10,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/smog123/labquorum-indexer/internal/api"
-	"github.com/smog123/labquorum-indexer/internal/config"
-	"github.com/smog123/labquorum-indexer/internal/indexer"
-	"github.com/smog123/labquorum-indexer/internal/soroban"
-	"github.com/smog123/labquorum-indexer/internal/store"
-	"github.com/smog123/labquorum-indexer/migrations"
+	"github.com/Labquorum/labquorum-indexer/internal/api"
+	"github.com/Labquorum/labquorum-indexer/internal/config"
+	"github.com/Labquorum/labquorum-indexer/internal/indexer"
+	"github.com/Labquorum/labquorum-indexer/internal/soroban"
+	"github.com/Labquorum/labquorum-indexer/internal/store"
+	"github.com/Labquorum/labquorum-indexer/migrations"
 )
 
 func main() {

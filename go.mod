@@ -1,4 +1,4 @@
-module github.com/smog123/labquorum-indexer
+module github.com/Labquorum/labquorum-indexer
 
 go 1.25.0
 

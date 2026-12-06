@@ -10,9 +10,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/smog123/labquorum-indexer/internal/config"
-	"github.com/smog123/labquorum-indexer/internal/models"
-	"github.com/smog123/labquorum-indexer/internal/store"
+	"github.com/Labquorum/labquorum-indexer/internal/config"
+	"github.com/Labquorum/labquorum-indexer/internal/models"
+	"github.com/Labquorum/labquorum-indexer/internal/store"
 )
 
 func TestAPIRoutes(t *testing.T) {

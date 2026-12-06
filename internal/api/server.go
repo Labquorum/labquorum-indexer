@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/smog123/labquorum-indexer/internal/config"
-	"github.com/smog123/labquorum-indexer/internal/models"
-	"github.com/smog123/labquorum-indexer/internal/store"
+	"github.com/Labquorum/labquorum-indexer/internal/config"
+	"github.com/Labquorum/labquorum-indexer/internal/models"
+	"github.com/Labquorum/labquorum-indexer/internal/store"
 )
 
 type Server struct {

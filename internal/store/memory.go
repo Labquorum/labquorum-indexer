@@ -5,7 +5,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/smog123/labquorum-indexer/internal/models"
+	"github.com/Labquorum/labquorum-indexer/internal/models"
 )
 
 type MemoryStore struct {
