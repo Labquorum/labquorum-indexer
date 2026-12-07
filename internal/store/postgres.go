@@ -595,7 +595,12 @@ func (p *PostgresStore) GetStats(ctx context.Context) (models.ProtocolStats, err
 			(SELECT COUNT(*) FROM reviewers WHERE active = TRUE),
 			(SELECT COALESCE(SUM(reward_amount + reviewer_pool + claim_bond_held), 0) FROM bounties WHERE status IN ('Open','Claimed','Submitted')),
 			(SELECT COALESCE(SUM(reward_amount + reviewer_pool), 0) FROM bounties WHERE status = 'Finalized'),
-			(SELECT last_ledger FROM indexer_state WHERE id = 1)
+			(SELECT last_ledger FROM indexer_state WHERE id = 1),
+			(SELECT COUNT(*) FROM certificates WHERE disputed = TRUE),
+			(SELECT COUNT(*) FROM certificate_challenges),
+			(SELECT COUNT(*) FROM certificate_challenges WHERE status = 'Open'),
+			(SELECT COUNT(*) FROM certificate_challenges WHERE status = 'Upheld'),
+			(SELECT COUNT(*) FROM certificate_challenges WHERE status = 'Rejected')
 	`).Scan(
 		&stats.TotalBounties,
 		&stats.OpenBounties,
@@ -605,6 +610,11 @@ func (p *PostgresStore) GetStats(ctx context.Context) (models.ProtocolStats, err
 		&stats.TotalEscrowed,
 		&stats.TotalPaidOut,
 		&stats.LastLedger,
+		&stats.DisputedCertificates,
+		&stats.TotalChallenges,
+		&stats.OpenChallenges,
+		&stats.UpheldChallenges,
+		&stats.RejectedChallenges,
 	)
 	if err != nil {
 		return stats, fmt.Errorf("get stats: %w", err)

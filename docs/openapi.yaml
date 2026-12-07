@@ -33,7 +33,7 @@ paths:
       summary: Aggregate protocol statistics
       responses:
         "200":
-          description: ProtocolStats JSON
+          description: ProtocolStats JSON (includes disputed_certificates, total_challenges, open_challenges, upheld_challenges, rejected_challenges)
   /api/v1/domains:
     get:
       summary: Per-domain breakdown of bounties, certificates, reviewers, and escrow totals

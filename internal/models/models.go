@@ -101,6 +101,12 @@ type ProtocolStats struct {
 	TotalEscrowed     int64 `json:"total_escrowed"`
 	TotalPaidOut      int64 `json:"total_paid_out"`
 	LastLedger        int64 `json:"last_ledger"`
+	// Certificate challenge counters.
+	DisputedCertificates int64 `json:"disputed_certificates"`
+	TotalChallenges      int64 `json:"total_challenges"`
+	OpenChallenges       int64 `json:"open_challenges"`
+	UpheldChallenges     int64 `json:"upheld_challenges"`
+	RejectedChallenges   int64 `json:"rejected_challenges"`
 }
 
 type ReviewerStats struct {

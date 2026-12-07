@@ -694,6 +694,27 @@ func TestChallengeEndpoints(t *testing.T) {
 	if c.Status != "Rejected" || c.Resolver == nil || *c.Resolver != "GSTEWARD" {
 		t.Fatalf("unexpected challenge: %+v", c)
 	}
+
+	sResp, err := http.Get(ts.URL + "/api/v1/stats")
+	if err != nil {
+		t.Fatalf("GET stats: %v", err)
+	}
+	var stats models.ProtocolStats
+	_ = json.NewDecoder(sResp.Body).Decode(&stats)
+	sResp.Body.Close()
+	if stats.TotalChallenges != 3 || stats.OpenChallenges != 2 || stats.RejectedChallenges != 1 || stats.UpheldChallenges != 0 {
+		t.Fatalf("unexpected challenge stats: %+v", stats)
+	}
+
+	mResp, err := http.Get(ts.URL + "/metrics")
+	if err != nil {
+		t.Fatalf("GET metrics: %v", err)
+	}
+	body, _ := io.ReadAll(mResp.Body)
+	mResp.Body.Close()
+	if !strings.Contains(string(body), "labquorum_challenges_open 2\n") {
+		t.Fatalf("metrics missing open challenge gauge:\n%s", body)
+	}
 }
 
 func TestReplicatorProfileAndLeaderboard(t *testing.T) {

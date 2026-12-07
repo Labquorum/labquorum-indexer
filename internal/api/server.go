@@ -159,6 +159,16 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			"labquorum_paid_out_stroops %d\n"+
 			"# TYPE labquorum_last_ledger gauge\n"+
 			"labquorum_last_ledger %d\n"+
+			"# TYPE labquorum_certificates_disputed gauge\n"+
+			"labquorum_certificates_disputed %d\n"+
+			"# TYPE labquorum_challenges_total gauge\n"+
+			"labquorum_challenges_total %d\n"+
+			"# TYPE labquorum_challenges_open gauge\n"+
+			"labquorum_challenges_open %d\n"+
+			"# TYPE labquorum_challenges_upheld gauge\n"+
+			"labquorum_challenges_upheld %d\n"+
+			"# TYPE labquorum_challenges_rejected gauge\n"+
+			"labquorum_challenges_rejected %d\n"+
 			"# TYPE labquorum_indexer_sync_runs_total counter\n"+
 			"labquorum_indexer_sync_runs_total %d\n"+
 			"# TYPE labquorum_indexer_sync_errors_total counter\n"+
@@ -175,6 +185,11 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		stats.TotalEscrowed,
 		stats.TotalPaidOut,
 		stats.LastLedger,
+		stats.DisputedCertificates,
+		stats.TotalChallenges,
+		stats.OpenChallenges,
+		stats.UpheldChallenges,
+		stats.RejectedChallenges,
 		snap.SyncRuns,
 		snap.SyncErrors,
 		snap.EventsIndexed,

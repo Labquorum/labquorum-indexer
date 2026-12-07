@@ -21,7 +21,7 @@ It polls `getEvents` from Soroban RPC for `bounty_escrow`, `reviewer_registry`, 
 | `GET` | `/metrics` | Prometheus metrics for sync lag, errors, and escrow totals |
 | `GET` | `/openapi.yaml` | OpenAPI 3.1 specification |
 | `GET` | `/docs` | Interactive Scalar OpenAPI documentation explorer |
-| `GET` | `/api/v1/stats` | Protocol totals (bounties, certificates, escrowed USDC, reviewers) |
+| `GET` | `/api/v1/stats` | Protocol totals (bounties, certificates, escrowed USDC, reviewers, disputed certificates, challenges by status) |
 | `GET` | `/api/v1/domains` | Per-domain breakdown of bounties, certificates, reviewers, and escrow |
 | `GET` | `/api/v1/bounties` | List bounties (`status`, `domain`, `sponsor`, `claimant`, `limit`, `offset`) |
 | `GET` | `/api/v1/bounties/search` | Search bounties by title, artifact hash, domain, DOI, or summary |

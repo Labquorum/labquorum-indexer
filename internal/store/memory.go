@@ -385,6 +385,22 @@ func (m *MemoryStore) GetStats(_ context.Context) (models.ProtocolStats, error) 
 	stats.LastLedger = m.lastLedger
 	stats.TotalBounties = int64(len(m.bounties))
 	stats.TotalCertificates = int64(len(m.certificates))
+	for _, c := range m.certificates {
+		if c.Disputed {
+			stats.DisputedCertificates++
+		}
+	}
+	stats.TotalChallenges = int64(len(m.challenges))
+	for _, c := range m.challenges {
+		switch c.Status {
+		case "Open":
+			stats.OpenChallenges++
+		case "Upheld":
+			stats.UpheldChallenges++
+		case "Rejected":
+			stats.RejectedChallenges++
+		}
+	}
 	for _, b := range m.bounties {
 		switch b.Status {
 		case "Open", "Claimed", "Submitted":
