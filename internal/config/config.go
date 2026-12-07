@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -21,6 +22,9 @@ type Config struct {
 	AllowedOrigins              string
 	PostRateLimitPerMin         int
 	TrustProxyHeaders           bool
+	// PublicAppURL is the web app's base URL (e.g. https://app.example.org).
+	// When set, Atom feed entries link to app pages instead of API resources.
+	PublicAppURL string
 }
 
 func Load() Config {
@@ -50,6 +54,7 @@ func Load() Config {
 		AllowedOrigins:              getEnv("ALLOWED_ORIGINS", "*"),
 		PostRateLimitPerMin:         postRate,
 		TrustProxyHeaders:           trustProxy,
+		PublicAppURL:                strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_APP_URL")), "/"),
 	}
 }
 

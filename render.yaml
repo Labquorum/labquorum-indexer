@@ -31,6 +31,8 @@ services:
         value: "30"
       - key: TRUST_PROXY_HEADERS
         value: "true"
+      - key: PUBLIC_APP_URL
+        sync: false
 
 databases:
   - name: labquorum-db

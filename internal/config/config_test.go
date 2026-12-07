@@ -15,6 +15,7 @@ func TestConfigLoadDefaults(t *testing.T) {
 		"ALLOWED_ORIGINS",
 		"POST_RATE_LIMIT_PER_MIN",
 		"TRUST_PROXY_HEADERS",
+		"PUBLIC_APP_URL",
 	} {
 		t.Setenv(k, "")
 	}
@@ -34,6 +35,13 @@ func TestConfigLoadDefaults(t *testing.T) {
 	}
 	if cfg.AllowedOrigins != "*" {
 		t.Fatalf("expected default AllowedOrigins *, got %q", cfg.AllowedOrigins)
+	}
+	if cfg.PublicAppURL != "" {
+		t.Fatalf("expected empty PublicAppURL, got %q", cfg.PublicAppURL)
+	}
+	t.Setenv("PUBLIC_APP_URL", " https://app.example.org/ ")
+	if got := Load().PublicAppURL; got != "https://app.example.org" {
+		t.Fatalf("expected trimmed PublicAppURL, got %q", got)
 	}
 }
 

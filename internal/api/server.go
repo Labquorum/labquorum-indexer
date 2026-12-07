@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -70,6 +71,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /docs", s.handleAPIDocs)
 	s.mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	s.mux.HandleFunc("GET /api/v1/activity", s.handleListActivity)
+	s.mux.HandleFunc("GET /api/v1/activity/feed.xml", s.handleActivityFeedXML)
 	s.mux.HandleFunc("GET /api/v1/domains", s.handleListDomains)
 	s.mux.HandleFunc("GET /api/v1/bounties", s.handleListBounties)
 	s.mux.HandleFunc("GET /api/v1/bounties/search", s.handleSearchBounties)
@@ -575,7 +577,9 @@ func (s *Server) handleCertificatesFeedXML(w http.ResponseWriter, r *http.Reques
 			Title:   fmt.Sprintf("Certificate #%d — %s (%s)", c.CertID, c.Domain, c.Outcome),
 			ID:      fmt.Sprintf("urn:labquorum:certificate:%d", c.CertID),
 			Updated: ts,
-			Link:    atomLink{Href: fmt.Sprintf("/api/v1/certificates/%d", c.CertID)},
+			Link: atomLink{Href: s.feedLink(r,
+				"/verify?hash="+url.QueryEscape(c.ArtifactHash),
+				fmt.Sprintf("/api/v1/certificates/%d", c.CertID))},
 			Summary: fmt.Sprintf("Artifact %s replicated by %s (%d votes); Report URI: %s", c.ArtifactHash, c.Replicator, c.QuorumVotes, c.ReportURI),
 		})
 	}
@@ -820,14 +824,12 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) handleListActivity(w http.ResponseWriter, r *http.Request) {
+// parseActivityFilter reads bounty_id, cert_id, actor and kind. It writes a 400 and returns false on bad input.
+func (s *Server) parseActivityFilter(w http.ResponseWriter, r *http.Request) (store.ActivityFilter, bool) {
 	q := r.URL.Query()
-	offset, limit := parsePagination(r)
 	filter := store.ActivityFilter{
-		Actor:  strings.TrimSpace(q.Get("actor")),
-		Kind:   strings.TrimSpace(q.Get("kind")),
-		Limit:  limit,
-		Offset: offset,
+		Actor: strings.TrimSpace(q.Get("actor")),
+		Kind:  strings.TrimSpace(q.Get("kind")),
 	}
 	for _, p := range []struct {
 		name string
@@ -840,10 +842,20 @@ func (s *Server) handleListActivity(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || id <= 0 {
 			s.writeError(w, http.StatusBadRequest, "invalid "+p.name)
-			return
+			return filter, false
 		}
 		*p.dst = id
 	}
+	return filter, true
+}
+
+func (s *Server) handleListActivity(w http.ResponseWriter, r *http.Request) {
+	filter, ok := s.parseActivityFilter(w, r)
+	if !ok {
+		return
+	}
+	offset, limit := parsePagination(r)
+	filter.Limit, filter.Offset = limit, offset
 	items, total, err := s.store.ListActivity(r.Context(), filter)
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, "failed to list activity")

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"encoding/xml"
 	"io"
 	"log/slog"
 	"net/http"
@@ -319,6 +320,9 @@ func TestPOSTRateLimiter(t *testing.T) {
 	xmlResp.Body.Close()
 	if !strings.Contains(string(xmlBody), "urn:labquorum:certificate:1") {
 		t.Fatalf("unexpected feed.xml content: %s", string(xmlBody))
+	}
+	if !strings.Contains(string(xmlBody), `href="`+ts.URL+`/api/v1/certificates/1"`) {
+		t.Fatalf("expected absolute certificate link in feed.xml: %s", string(xmlBody))
 	}
 
 	// Verify domain filtering on /api/v1/certificates
@@ -825,4 +829,69 @@ func TestActivityEndpoint(t *testing.T) {
 	}
 	get("/api/v1/activity?bounty_id=x", http.StatusBadRequest)
 	get("/api/v1/activity?cert_id=-1", http.StatusBadRequest)
+}
+
+func TestActivityAtomFeed(t *testing.T) {
+	st := store.NewMemoryStore()
+	ctx := context.Background()
+	b1, c1, ch1 := int64(1), int64(4), int64(2)
+	_ = st.RecordActivity(ctx, models.ActivityEvent{ID: "e1", Ledger: 10, At: 1_796_500_000, Kind: "bounty_created", BountyID: &b1, Actor: "GSPONSOR1234567890", Domain: "CS_SYS", Amount: 100_0000000})
+	_ = st.RecordActivity(ctx, models.ActivityEvent{ID: "e2", Ledger: 11, At: 1_796_600_000, Kind: "challenge_resolved", CertID: &c1, ChallengeID: &ch1, Actor: "GSTEWARD", Detail: "Upheld"})
+
+	type entry struct {
+		Title   string `xml:"title"`
+		ID      string `xml:"id"`
+		Updated string `xml:"updated"`
+		Link    struct {
+			Href string `xml:"href,attr"`
+		} `xml:"link"`
+	}
+	type feed struct {
+		Title   string  `xml:"title"`
+		Updated string  `xml:"updated"`
+		Entries []entry `xml:"entry"`
+	}
+	fetch := func(t *testing.T, base, path string) feed {
+		t.Helper()
+		resp, err := http.Get(base + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/atom+xml") {
+			t.Fatalf("GET %s: status %d, type %q", path, resp.StatusCode, resp.Header.Get("Content-Type"))
+		}
+		var f feed
+		if err := xml.NewDecoder(resp.Body).Decode(&f); err != nil {
+			t.Fatalf("decode feed: %v", err)
+		}
+		return f
+	}
+
+	// Without PUBLIC_APP_URL, links point at the indexer API on the request host.
+	srv := NewServer(config.Config{AllowedOrigins: "*"}, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	f := fetch(t, ts.URL, "/api/v1/activity/feed.xml")
+	if f.Title != "LabQuorum protocol activity" || len(f.Entries) != 2 || f.Updated != "2026-12-06T23:33:20Z" {
+		t.Fatalf("unexpected feed: %+v", f)
+	}
+	if e := f.Entries[0]; e.Title != "Challenge #2 on certificate #4 was upheld" || e.Link.Href != ts.URL+"/api/v1/challenges/2" || e.ID != "urn:labquorum:event:e2" {
+		t.Fatalf("unexpected newest entry: %+v", e)
+	}
+	if e := f.Entries[1]; e.Title != "GSPONS…7890 posted bounty #1 with a 100.00 USDC reward" {
+		t.Fatalf("unexpected bounty entry title: %q", e.Title)
+	}
+
+	// With PUBLIC_APP_URL, links point at web app pages; filters narrow the feed and title.
+	appSrv := NewServer(config.Config{AllowedOrigins: "*", PublicAppURL: "https://app.example.org"}, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	appTS := httptest.NewServer(appSrv.Handler())
+	defer appTS.Close()
+	f = fetch(t, appTS.URL, "/api/v1/activity/feed.xml?bounty_id=1")
+	if f.Title != "LabQuorum activity: bounty #1" || len(f.Entries) != 1 || f.Entries[0].Link.Href != "https://app.example.org/bounties/1" {
+		t.Fatalf("unexpected filtered feed: %+v", f)
+	}
+	if resp, err := http.Get(appTS.URL + "/api/v1/activity/feed.xml?cert_id=nope"); err != nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for bad cert_id, got %v %v", resp, err)
+	}
 }

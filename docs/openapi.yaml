@@ -189,6 +189,23 @@ paths:
           description: "{ events: ActivityEvent[], total, limit, offset }"
         "400":
           description: Invalid bounty_id or cert_id
+  /api/v1/activity/feed.xml:
+    get:
+      summary: Atom feed of the activity timeline, 50 newest events
+      description: >-
+        Accepts the same bounty_id, cert_id, actor and kind filters as /api/v1/activity, so a reader can
+        follow one bounty, certificate or address. Entry links point at the web app when PUBLIC_APP_URL is
+        set and at the matching API resource otherwise.
+      parameters:
+        - { name: bounty_id, in: query, schema: { type: integer } }
+        - { name: cert_id, in: query, schema: { type: integer } }
+        - { name: actor, in: query, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Atom 1.0 XML (application/atom+xml)
+        "400":
+          description: Invalid bounty_id or cert_id
   /api/v1/challenges:
     get:
       summary: List public certificate challenges (newest first)
