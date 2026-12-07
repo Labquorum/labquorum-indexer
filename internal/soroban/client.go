@@ -453,6 +453,29 @@ func DecodeCertificateScVal(val xdr.ScVal) (*models.Certificate, error) {
 	}, nil
 }
 
+// DecodeChallengeScVal decodes a replication_registry CertificateChallenge struct.
+// Bond fields are not part of the struct and are left zero.
+func DecodeChallengeScVal(val xdr.ScVal) (*models.CertificateChallenge, error) {
+	if val.Type != xdr.ScValTypeScvMap || val.Map == nil || *val.Map == nil {
+		return nil, fmt.Errorf("expected ScvMap for CertificateChallenge, got %v", val.Type)
+	}
+	fields := ScValMapToGo(val)
+	c := &models.CertificateChallenge{
+		ChallengeID:  ScValToInt64(fields["challenge_id"]),
+		CertID:       ScValToInt64(fields["cert_id"]),
+		Challenger:   ScValToString(fields["challenger"]),
+		EvidenceHash: ScValToString(fields["evidence_hash"]),
+		EvidenceURI:  ScValToString(fields["evidence_uri"]),
+		OpenedAt:     ScValToInt64(fields["opened_at"]),
+		Status:       ScValToString(fields["status"]),
+		ResolvedAt:   ScValToInt64(fields["resolved_at"]),
+	}
+	if r := ScValToString(fields["resolver"]); r != "" {
+		c.Resolver = &r
+	}
+	return c, nil
+}
+
 func DecodeVoteScVal(bountyID int64, val xdr.ScVal) (*models.VerdictVote, error) {
 	if val.Type != xdr.ScValTypeScvMap || val.Map == nil || *val.Map == nil {
 		return nil, fmt.Errorf("expected ScvMap for VoteRecord, got %v", val.Type)

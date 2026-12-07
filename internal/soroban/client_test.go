@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stellar/go-stellar-sdk/xdr"
 )
 
 func TestRPCClientRetryOnTransient429(t *testing.T) {
@@ -78,5 +80,49 @@ func TestRPCClientRetryExhaustion429(t *testing.T) {
 	}
 	if hits.Load() != 4 {
 		t.Fatalf("expected 4 total attempts (1 initial + 3 retries), got %d", hits.Load())
+	}
+}
+
+func TestDecodeChallengeScVal(t *testing.T) {
+	sym := func(s string) xdr.ScVal {
+		v := xdr.ScSymbol(s)
+		return xdr.ScVal{Type: xdr.ScValTypeScvSymbol, Sym: &v}
+	}
+	str := func(s string) xdr.ScVal {
+		v := xdr.ScString(s)
+		return xdr.ScVal{Type: xdr.ScValTypeScvString, Str: &v}
+	}
+	u64 := func(n uint64) xdr.ScVal { v := xdr.Uint64(n); return xdr.ScVal{Type: xdr.ScValTypeScvU64, U64: &v} }
+	enum := func(s string) xdr.ScVal {
+		vec := xdr.ScVec{sym(s)}
+		pv := &vec
+		return xdr.ScVal{Type: xdr.ScValTypeScvVec, Vec: &pv}
+	}
+	build := func(resolver xdr.ScVal) xdr.ScVal {
+		m := xdr.ScMap{
+			{Key: sym("challenge_id"), Val: u64(2)},
+			{Key: sym("cert_id"), Val: u64(1)},
+			{Key: sym("challenger"), Val: str("GCHAL")},
+			{Key: sym("evidence_hash"), Val: str("ab")},
+			{Key: sym("evidence_uri"), Val: str("ipfs://e")},
+			{Key: sym("opened_at"), Val: u64(100)},
+			{Key: sym("status"), Val: enum("Rejected")},
+			{Key: sym("resolver"), Val: resolver},
+			{Key: sym("resolved_at"), Val: u64(200)},
+		}
+		pm := &m
+		return xdr.ScVal{Type: xdr.ScValTypeScvMap, Map: &pm}
+	}
+
+	c, err := DecodeChallengeScVal(build(str("GSTEWARD")))
+	if err != nil || c.ChallengeID != 2 || c.CertID != 1 || c.Status != "Rejected" || c.Resolver == nil || *c.Resolver != "GSTEWARD" || c.ResolvedAt != 200 {
+		t.Fatalf("unexpected challenge: %+v (%v)", c, err)
+	}
+	open, err := DecodeChallengeScVal(build(xdr.ScVal{Type: xdr.ScValTypeScvVoid}))
+	if err != nil || open.Resolver != nil {
+		t.Fatalf("expected nil resolver for None: %+v (%v)", open, err)
+	}
+	if _, err := DecodeChallengeScVal(u64(1)); err == nil {
+		t.Fatal("expected error for non-map value")
 	}
 }

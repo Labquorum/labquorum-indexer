@@ -62,6 +62,15 @@ TEST_DATABASE_URL="postgres://labquorum:labquorum@localhost:5432/labquorum?sslmo
   go test -tags=integration -race -v ./internal/store/...
 ```
 
+## How Syncing Works
+
+Every `POLL_INTERVAL_SECONDS` the indexer asks Soroban RPC for contract events after its last checkpoint and follows the `getEvents` cursor until it reaches the latest ledger. Stellar RPC scans a bounded number of ledgers per request (10,000 on Testnet), so catching up can take several requests. Checkpoints only land on fully processed ledgers, so an RPC failure mid-sync never applies an event twice or skips one.
+
+- `START_LEDGER` sets where a fresh database begins. `0` means roughly the last 5,000 ledgers.
+- RPC only keeps about 7 days of events (`getHealth` → `oldestLedger`). If `START_LEDGER` is older, the indexer logs a warning and starts from the oldest retained ledger.
+- At startup the indexer also reads bounties, votes, certificates and challenges directly from contract state, so these stay complete even when their events have aged out. The activity timeline, reviewer records and settled bond payouts come only from events; backfilling those past retention needs an archival RPC.
+- Large backlogs are worked through 5,000 events per poll, so the API stays responsive while catching up.
+
 ## Related Repositories
 
 - [`labquorum-contracts`](https://github.com/Labquorum/labquorum-contracts) — Rust / Soroban smart contracts

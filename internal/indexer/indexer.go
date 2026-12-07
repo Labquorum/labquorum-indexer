@@ -123,6 +123,46 @@ func (idx *Indexer) HydrateFromChain(ctx context.Context) {
 				}
 			}
 		}
+		idx.hydrateChallenges(ctx)
+	}
+}
+
+// hydrateChallenges loads every challenge from replication_registry state, so challenges stay
+// complete even when their events are older than RPC retention. Bond data is kept from what
+// events already recorded; for open challenges the locked bond is read from the contract.
+func (idx *Indexer) hydrateChallenges(ctx context.Context) {
+	cntVal, err := idx.rpc.SimulateReadOnly(ctx, idx.repRegContract, "challenge_count")
+	if err != nil {
+		return
+	}
+	total := soroban.ScValToInt64(cntVal)
+	for offset := int64(0); offset < total; offset += 25 {
+		uOff := xdr.Uint64(offset)
+		uLim := xdr.Uint32(25)
+		pageVal, err := idx.rpc.SimulateReadOnly(ctx, idx.repRegContract, "get_challenges_paginated",
+			xdr.ScVal{Type: xdr.ScValTypeScvU64, U64: &uOff},
+			xdr.ScVal{Type: xdr.ScValTypeScvU32, U32: &uLim},
+		)
+		if err != nil || pageVal.Vec == nil || *pageVal.Vec == nil {
+			return
+		}
+		for _, item := range **pageVal.Vec {
+			c, err := soroban.DecodeChallengeScVal(item)
+			if err != nil {
+				continue
+			}
+			if existing, err := idx.store.GetChallenge(ctx, c.ChallengeID); err == nil {
+				c.BondAmount, c.BondRecipient = existing.BondAmount, existing.BondRecipient
+			}
+			if c.Status == "Open" && c.BondAmount == 0 {
+				uID := xdr.Uint64(c.ChallengeID)
+				if held, err := idx.rpc.SimulateReadOnly(ctx, idx.repRegContract, "get_challenge_bond_held",
+					xdr.ScVal{Type: xdr.ScValTypeScvU64, U64: &uID}); err == nil && held.Type == xdr.ScValTypeScvMap {
+					c.BondAmount = soroban.ScValToInt64(soroban.ScValMapToGo(held)["amount"])
+				}
+			}
+			_ = idx.store.UpsertChallenge(ctx, *c)
+		}
 	}
 }
 
