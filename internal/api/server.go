@@ -81,6 +81,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/certificates/feed.xml", s.handleCertificatesFeedXML)
 	s.mux.HandleFunc("GET /api/v1/certificates/{id}", s.handleGetCertificate)
 	s.mux.HandleFunc("GET /api/v1/certificates/by-artifact/{hash}", s.handleCertsByArtifact)
+	s.mux.HandleFunc("GET /api/v1/replicators/leaderboard", s.handleReplicatorLeaderboard)
+	s.mux.HandleFunc("GET /api/v1/replicators/{address}", s.handleGetReplicator)
 	s.mux.HandleFunc("GET /api/v1/challenges", s.handleListChallenges)
 	s.mux.HandleFunc("GET /api/v1/challenges/{id}", s.handleGetChallenge)
 	s.mux.HandleFunc("GET /api/v1/reviewers", s.handleListReviewers)

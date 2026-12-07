@@ -138,3 +138,17 @@ type CertificateChallenge struct {
 	Resolver     *string `json:"resolver,omitempty"`
 	ResolvedAt   int64   `json:"resolved_at"`
 }
+
+// ReplicatorProfile is a public portfolio of a replicator's certificates and earnings.
+type ReplicatorProfile struct {
+	Address           string        `json:"address"`
+	CertificatesTotal int           `json:"certificates_total"`
+	Reproduced        int           `json:"reproduced"`
+	FailedToReproduce int           `json:"failed_to_reproduce"`
+	Disputed          int           `json:"disputed"`
+	TotalEarned       int64         `json:"total_earned"`
+	Domains           []string      `json:"domains"`
+	FirstCertifiedAt  int64         `json:"first_certified_at"`
+	LastCertifiedAt   int64         `json:"last_certified_at"`
+	Certificates      []Certificate `json:"certificates,omitempty"`
+}

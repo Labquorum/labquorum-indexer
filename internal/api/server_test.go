@@ -695,3 +695,65 @@ func TestChallengeEndpoints(t *testing.T) {
 		t.Fatalf("unexpected challenge: %+v", c)
 	}
 }
+
+func TestReplicatorProfileAndLeaderboard(t *testing.T) {
+	st := store.NewMemoryStore()
+	ctx := context.Background()
+	certs := []models.Certificate{
+		{CertID: 1, BountyID: 1, Replicator: "GALICE", Domain: "CS_SYS", Outcome: "Reproduced", IssuedAt: 100},
+		{CertID: 2, BountyID: 2, Replicator: "GALICE", Domain: "BIOMED", Outcome: "FailedToReproduce", IssuedAt: 300, Disputed: true},
+		{CertID: 3, BountyID: 3, Replicator: "GBOB", Domain: "CS_SYS", Outcome: "Reproduced", IssuedAt: 200},
+		{CertID: 4, BountyID: 4, Replicator: "GBOB", Domain: "CS_SYS", Outcome: "Reproduced", IssuedAt: 250},
+	}
+	for _, c := range certs {
+		_ = st.UpsertCertificate(ctx, c)
+	}
+	for id, reward := range map[int64]int64{1: 500, 2: 700, 3: 100, 4: 100} {
+		_ = st.UpsertBounty(ctx, models.Bounty{ID: id, Status: "Finalized", RewardAmount: reward})
+	}
+
+	srv := NewServer(config.Config{AllowedOrigins: "*"}, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/api/v1/replicators/GALICE")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET replicator failed: %v %v", err, resp)
+	}
+	var p models.ReplicatorProfile
+	_ = json.NewDecoder(resp.Body).Decode(&p)
+	resp.Body.Close()
+	if p.CertificatesTotal != 2 || p.Reproduced != 1 || p.FailedToReproduce != 1 || p.Disputed != 1 ||
+		p.TotalEarned != 1200 || p.FirstCertifiedAt != 100 || p.LastCertifiedAt != 300 ||
+		len(p.Domains) != 2 || p.Domains[0] != "BIOMED" || len(p.Certificates) != 2 || p.Certificates[0].CertID != 2 {
+		t.Fatalf("unexpected profile: %+v", p)
+	}
+
+	missing, _ := http.Get(ts.URL + "/api/v1/replicators/GNOBODY")
+	if missing.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown replicator, got %d", missing.StatusCode)
+	}
+	missing.Body.Close()
+
+	lbResp, err := http.Get(ts.URL + "/api/v1/replicators/leaderboard")
+	if err != nil || lbResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET leaderboard failed: %v", err)
+	}
+	var lb struct {
+		Replicators []models.ReplicatorProfile `json:"replicators"`
+		Total       int                        `json:"total"`
+	}
+	_ = json.NewDecoder(lbResp.Body).Decode(&lb)
+	lbResp.Body.Close()
+	// Bob has 2 undisputed certs vs Alice's 1, so Bob ranks first despite lower earnings.
+	if lb.Total != 2 || lb.Replicators[0].Address != "GBOB" || len(lb.Replicators[0].Certificates) != 0 {
+		t.Fatalf("unexpected leaderboard: %+v", lb)
+	}
+
+	domResp, _ := http.Get(ts.URL + "/api/v1/replicators/leaderboard?domain=BIOMED")
+	_ = json.NewDecoder(domResp.Body).Decode(&lb)
+	domResp.Body.Close()
+	if lb.Total != 1 || lb.Replicators[0].Address != "GALICE" || lb.Replicators[0].TotalEarned != 700 {
+		t.Fatalf("unexpected domain leaderboard: %+v", lb)
+	}
+}
