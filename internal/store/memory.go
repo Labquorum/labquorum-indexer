@@ -343,6 +343,15 @@ func (m *MemoryStore) ListCertificates(_ context.Context, filter CertificateFilt
 		if filter.Domain != "" && c.Domain != filter.Domain {
 			continue
 		}
+		if filter.Outcome != "" && c.Outcome != filter.Outcome {
+			continue
+		}
+		if filter.Replicator != "" && c.Replicator != filter.Replicator {
+			continue
+		}
+		if filter.Disputed != nil && c.Disputed != *filter.Disputed {
+			continue
+		}
 		out = append(out, c)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CertID > out[j].CertID })
@@ -392,4 +401,46 @@ func (m *MemoryStore) GetStats(_ context.Context) (models.ProtocolStats, error) 
 		}
 	}
 	return stats, nil
+}
+
+func (m *MemoryStore) ListDomainSummaries(_ context.Context) ([]models.DomainSummary, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	byDomain := make(map[string]*models.DomainSummary)
+	ensure := func(domain string) *models.DomainSummary {
+		s, ok := byDomain[domain]
+		if !ok {
+			s = &models.DomainSummary{Domain: domain}
+			byDomain[domain] = s
+		}
+		return s
+	}
+	for _, b := range m.bounties {
+		s := ensure(b.Domain)
+		s.TotalBounties++
+		switch b.Status {
+		case "Open", "Claimed", "Submitted":
+			if b.Status == "Open" {
+				s.OpenBounties++
+			}
+			s.TotalEscrowed += b.RewardAmount + b.ReviewerPool + b.ClaimBondHeld
+		case "Finalized":
+			s.FinalizedBounties++
+			s.TotalPaidOut += b.RewardAmount + b.ReviewerPool
+		}
+	}
+	for _, c := range m.certificates {
+		ensure(c.Domain).TotalCertificates++
+	}
+	for _, r := range m.reviewers {
+		if r.Active {
+			ensure(r.Domain).ActiveReviewers++
+		}
+	}
+	out := make([]models.DomainSummary, 0, len(byDomain))
+	for _, s := range byDomain {
+		out = append(out, *s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Domain < out[j].Domain })
+	return out, nil
 }

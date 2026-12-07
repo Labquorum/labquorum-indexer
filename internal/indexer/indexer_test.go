@@ -489,4 +489,19 @@ func TestIndexerCommitRevealAndAffiliationEvents(t *testing.T) {
 	if revAfter.VerdictsSubmitted != 1 || revAfter.QuorumAgreements != 1 {
 		t.Fatalf("expected updated reviewer stats (1/1), got %+v", revAfter)
 	}
+
+	if err := idx.ApplyDecodedEvent(ctx, 306, []xdr.ScVal{
+		sym("bounty_deadline_extended"),
+		u64v(10),
+		strv("GSPONSOR"),
+	}, mapv(
+		xdr.ScMapEntry{Key: sym("old_deadline"), Val: u64v(2000000)},
+		xdr.ScMapEntry{Key: sym("new_deadline"), Val: u64v(3500000)},
+	)); err != nil {
+		t.Fatalf("bounty_deadline_extended: %v", err)
+	}
+	b10, _ := st.GetBounty(ctx, 10)
+	if b10.ClaimDeadline != 3500000 {
+		t.Fatalf("expected extended claim deadline 3500000, got %d", b10.ClaimDeadline)
+	}
 }

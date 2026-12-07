@@ -109,3 +109,19 @@ type ReviewerStats struct {
 	VerdictsIndexed  int           `json:"verdicts_indexed"`
 	RecentVerdicts   []VerdictVote `json:"recent_verdicts"`
 }
+
+type ReviewerLeaderboardEntry struct {
+	Reviewer         Reviewer `json:"reviewer"`
+	AgreementRatePct float64  `json:"agreement_rate_pct"`
+}
+
+type DomainSummary struct {
+	Domain            string `json:"domain"`
+	TotalBounties     int64  `json:"total_bounties"`
+	OpenBounties      int64  `json:"open_bounties"`
+	FinalizedBounties int64  `json:"finalized_bounties"`
+	TotalCertificates int64  `json:"total_certificates"`
+	ActiveReviewers   int64  `json:"active_reviewers"`
+	TotalEscrowed     int64  `json:"total_escrowed"`
+	TotalPaidOut      int64  `json:"total_paid_out"`
+}

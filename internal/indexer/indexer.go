@@ -316,6 +316,19 @@ func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics
 		}
 		return idx.store.UpsertBounty(ctx, *b)
 
+	case "bounty_deadline_extended":
+		if len(topics) < 2 {
+			return nil
+		}
+		b, err := idx.store.GetBounty(ctx, soroban.ScValToInt64(topics[1]))
+		if err != nil {
+			return err
+		}
+		if newDeadline := soroban.ScValToInt64(fields["new_deadline"]); newDeadline > 0 {
+			b.ClaimDeadline = newDeadline
+		}
+		return idx.store.UpsertBounty(ctx, *b)
+
 	case "bounty_created":
 		if len(topics) < 3 {
 			return nil

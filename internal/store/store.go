@@ -19,6 +19,9 @@ type BountyFilter struct {
 type CertificateFilter struct {
 	ArtifactHash string
 	Domain       string
+	Outcome      string
+	Replicator   string
+	Disputed     *bool
 }
 
 type Store interface {
@@ -57,4 +60,5 @@ type Store interface {
 	GetMetadata(ctx context.Context, artifactHash string) (*models.BountyMetadata, error)
 
 	GetStats(ctx context.Context) (models.ProtocolStats, error)
+	ListDomainSummaries(ctx context.Context) ([]models.DomainSummary, error)
 }

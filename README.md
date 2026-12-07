@@ -22,17 +22,20 @@ It polls `getEvents` from Soroban RPC for `bounty_escrow`, `reviewer_registry`, 
 | `GET` | `/openapi.yaml` | OpenAPI 3.1 specification |
 | `GET` | `/docs` | Interactive Scalar OpenAPI documentation explorer |
 | `GET` | `/api/v1/stats` | Protocol totals (bounties, certificates, escrowed USDC, reviewers) |
+| `GET` | `/api/v1/domains` | Per-domain breakdown of bounties, certificates, reviewers, and escrow |
 | `GET` | `/api/v1/bounties` | List bounties (`status`, `domain`, `sponsor`, `claimant`, `limit`, `offset`) |
 | `GET` | `/api/v1/bounties/search` | Search bounties by title, artifact hash, domain, DOI, or summary |
 | `GET` | `/api/v1/bounties/export.csv` | Export filtered bounty ledger as RFC-4180 CSV |
 | `GET` | `/api/v1/bounties/{id}` | Full bounty state, votes, pending commitments, certificate, metadata |
 | `POST` | `/api/v1/bounties/metadata` | Attach DOI, repository URL, and reproduction summary |
-| `GET` | `/api/v1/certificates` | List minted replication certificates (`artifact_hash`, `domain`, `limit`, `offset`) |
+| `GET` | `/api/v1/certificates` | List minted replication certificates (`artifact_hash`, `domain`, `outcome`, `replicator`, `disputed`, `limit`, `offset`) |
+| `GET` | `/api/v1/certificates/export.csv` | Export filtered replication certificates as RFC-4180 CSV |
 | `GET` | `/api/v1/certificates/feed.json` | JSON Feed 1.1 of latest 50 replication certificates |
 | `GET` | `/api/v1/certificates/feed.xml` | Atom 1.0 XML feed of latest 50 replication certificates |
 | `GET` | `/api/v1/certificates/{id}` | Get single replication certificate by ID |
 | `GET` | `/api/v1/certificates/by-artifact/{hash}` | Look up certificates by 64-char artifact SHA-256 |
 | `GET` | `/api/v1/reviewers` | List accredited domain reviewers |
+| `GET` | `/api/v1/reviewers/leaderboard` | Active reviewers ranked by quorum agreements and rate |
 | `GET` | `/api/v1/reviewers/{address}` | Get reviewer profile by Stellar address |
 | `GET` | `/api/v1/reviewers/{address}/stats` | Reviewer agreement rate and recent verdict projections |
 | `GET` | `/api/v1/stewards` | List active delegated institutional domain stewards |

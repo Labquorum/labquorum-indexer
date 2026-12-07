@@ -227,6 +227,7 @@ func (p *PostgresStore) UpsertBounty(ctx context.Context, b models.Bounty) error
 			rubric_uri = CASE WHEN EXCLUDED.rubric_uri <> '' THEN EXCLUDED.rubric_uri ELSE bounties.rubric_uri END,
 			reward_amount = EXCLUDED.reward_amount,
 			reviewer_pool = EXCLUDED.reviewer_pool,
+			claim_deadline = EXCLUDED.claim_deadline,
 			status = EXCLUDED.status,
 			claimant = EXCLUDED.claimant,
 			claim_bond_held = EXCLUDED.claim_bond_held,
@@ -514,6 +515,18 @@ func (p *PostgresStore) ListCertificates(ctx context.Context, filter Certificate
 		args = append(args, filter.Domain)
 		clauses = append(clauses, fmt.Sprintf("domain = $%d", len(args)))
 	}
+	if filter.Outcome != "" {
+		args = append(args, filter.Outcome)
+		clauses = append(clauses, fmt.Sprintf("outcome = $%d", len(args)))
+	}
+	if filter.Replicator != "" {
+		args = append(args, filter.Replicator)
+		clauses = append(clauses, fmt.Sprintf("replicator = $%d", len(args)))
+	}
+	if filter.Disputed != nil {
+		args = append(args, *filter.Disputed)
+		clauses = append(clauses, fmt.Sprintf("disputed = $%d", len(args)))
+	}
 	if len(clauses) > 0 {
 		query += " WHERE " + strings.Join(clauses, " AND ")
 	}
@@ -597,4 +610,49 @@ func (p *PostgresStore) GetStats(ctx context.Context) (models.ProtocolStats, err
 		return stats, fmt.Errorf("get stats: %w", err)
 	}
 	return stats, nil
+}
+
+func (p *PostgresStore) ListDomainSummaries(ctx context.Context) ([]models.DomainSummary, error) {
+	rows, err := p.pool.Query(ctx, `
+		WITH domains AS (
+			SELECT domain FROM bounties
+			UNION
+			SELECT domain FROM certificates
+			UNION
+			SELECT domain FROM reviewers WHERE active = TRUE
+		)
+		SELECT
+			d.domain,
+			COALESCE((SELECT COUNT(*) FROM bounties b WHERE b.domain = d.domain), 0),
+			COALESCE((SELECT COUNT(*) FROM bounties b WHERE b.domain = d.domain AND b.status = 'Open'), 0),
+			COALESCE((SELECT COUNT(*) FROM bounties b WHERE b.domain = d.domain AND b.status = 'Finalized'), 0),
+			COALESCE((SELECT COUNT(*) FROM certificates c WHERE c.domain = d.domain), 0),
+			COALESCE((SELECT COUNT(*) FROM reviewers r WHERE r.domain = d.domain AND r.active = TRUE), 0),
+			COALESCE((SELECT SUM(reward_amount + reviewer_pool + claim_bond_held) FROM bounties b WHERE b.domain = d.domain AND b.status IN ('Open','Claimed','Submitted')), 0),
+			COALESCE((SELECT SUM(reward_amount + reviewer_pool) FROM bounties b WHERE b.domain = d.domain AND b.status = 'Finalized'), 0)
+		FROM domains d
+		ORDER BY d.domain ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list domain summaries: %w", err)
+	}
+	defer rows.Close()
+
+	var out []models.DomainSummary
+	for rows.Next() {
+		var s models.DomainSummary
+		if err := rows.Scan(
+			&s.Domain,
+			&s.TotalBounties,
+			&s.OpenBounties,
+			&s.FinalizedBounties,
+			&s.TotalCertificates,
+			&s.ActiveReviewers,
+			&s.TotalEscrowed,
+			&s.TotalPaidOut,
+		); err != nil {
+			return nil, fmt.Errorf("scan domain summary: %w", err)
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -68,17 +69,20 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /openapi.yaml", s.handleOpenAPISpec)
 	s.mux.HandleFunc("GET /docs", s.handleAPIDocs)
 	s.mux.HandleFunc("GET /api/v1/stats", s.handleStats)
+	s.mux.HandleFunc("GET /api/v1/domains", s.handleListDomains)
 	s.mux.HandleFunc("GET /api/v1/bounties", s.handleListBounties)
 	s.mux.HandleFunc("GET /api/v1/bounties/search", s.handleSearchBounties)
 	s.mux.HandleFunc("GET /api/v1/bounties/export.csv", s.handleExportBountiesCSV)
 	s.mux.HandleFunc("GET /api/v1/bounties/{id}", s.handleGetBounty)
 	s.mux.HandleFunc("POST /api/v1/bounties/metadata", s.handleUpsertMetadata)
 	s.mux.HandleFunc("GET /api/v1/certificates", s.handleListCertificates)
+	s.mux.HandleFunc("GET /api/v1/certificates/export.csv", s.handleExportCertificatesCSV)
 	s.mux.HandleFunc("GET /api/v1/certificates/feed.json", s.handleCertificatesFeed)
 	s.mux.HandleFunc("GET /api/v1/certificates/feed.xml", s.handleCertificatesFeedXML)
 	s.mux.HandleFunc("GET /api/v1/certificates/{id}", s.handleGetCertificate)
 	s.mux.HandleFunc("GET /api/v1/certificates/by-artifact/{hash}", s.handleCertsByArtifact)
 	s.mux.HandleFunc("GET /api/v1/reviewers", s.handleListReviewers)
+	s.mux.HandleFunc("GET /api/v1/reviewers/leaderboard", s.handleReviewerLeaderboard)
 	s.mux.HandleFunc("GET /api/v1/reviewers/{address}", s.handleGetReviewer)
 	s.mux.HandleFunc("GET /api/v1/reviewers/{address}/stats", s.handleGetReviewerStats)
 	s.mux.HandleFunc("GET /api/v1/stewards", s.handleListStewards)
@@ -107,6 +111,18 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, http.StatusOK, stats)
+}
+
+func (s *Server) handleListDomains(w http.ResponseWriter, r *http.Request) {
+	domains, err := s.store.ListDomainSummaries(r.Context())
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to load domain summaries")
+		return
+	}
+	if domains == nil {
+		domains = []models.DomainSummary{}
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"domains": domains})
 }
 
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
@@ -412,13 +428,25 @@ func (s *Server) handleUpsertMetadata(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusCreated, meta)
 }
 
-func (s *Server) handleListCertificates(w http.ResponseWriter, r *http.Request) {
+func parseCertificateFilter(r *http.Request) store.CertificateFilter {
 	q := r.URL.Query()
-	hash := strings.TrimPrefix(strings.ToLower(q.Get("artifact_hash")), "0x")
-	certs, err := s.store.ListCertificates(r.Context(), store.CertificateFilter{
-		ArtifactHash: hash,
+	var disputed *bool
+	if raw := strings.TrimSpace(q.Get("disputed")); raw != "" {
+		if b, err := strconv.ParseBool(raw); err == nil {
+			disputed = &b
+		}
+	}
+	return store.CertificateFilter{
+		ArtifactHash: strings.TrimPrefix(strings.ToLower(q.Get("artifact_hash")), "0x"),
 		Domain:       q.Get("domain"),
-	})
+		Outcome:      q.Get("outcome"),
+		Replicator:   q.Get("replicator"),
+		Disputed:     disputed,
+	}
+}
+
+func (s *Server) handleListCertificates(w http.ResponseWriter, r *http.Request) {
+	certs, err := s.store.ListCertificates(r.Context(), parseCertificateFilter(r))
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, "failed to list certificates")
 		return
@@ -434,6 +462,41 @@ func (s *Server) handleListCertificates(w http.ResponseWriter, r *http.Request) 
 		"limit":        limit,
 		"offset":       offset,
 	})
+}
+
+func (s *Server) handleExportCertificatesCSV(w http.ResponseWriter, r *http.Request) {
+	certs, err := s.store.ListCertificates(r.Context(), parseCertificateFilter(r))
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to export certificates")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="labquorum-certificates.csv"`)
+	w.WriteHeader(http.StatusOK)
+
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{
+		"cert_id", "bounty_id", "domain", "outcome", "disputed", "quorum_votes",
+		"replicator", "artifact_hash", "report_hash", "target_uri", "report_uri", "issued_at",
+	})
+	for _, c := range certs {
+		_ = cw.Write([]string{
+			strconv.FormatInt(c.CertID, 10),
+			strconv.FormatInt(c.BountyID, 10),
+			c.Domain,
+			c.Outcome,
+			strconv.FormatBool(c.Disputed),
+			strconv.FormatInt(int64(c.QuorumVotes), 10),
+			c.Replicator,
+			c.ArtifactHash,
+			c.ReportHash,
+			c.TargetURI,
+			c.ReportURI,
+			strconv.FormatInt(c.IssuedAt, 10),
+		})
+	}
+	cw.Flush()
 }
 
 func (s *Server) handleCertificatesFeed(w http.ResponseWriter, r *http.Request) {
@@ -591,6 +654,49 @@ func (s *Server) handleGetReviewer(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, rev)
 }
 
+func reviewerAgreementRate(r models.Reviewer) float64 {
+	if r.VerdictsSubmitted <= 0 {
+		return 0
+	}
+	return float64(r.QuorumAgreements) * 100 / float64(r.VerdictsSubmitted)
+}
+
+func (s *Server) handleReviewerLeaderboard(w http.ResponseWriter, r *http.Request) {
+	domain := r.URL.Query().Get("domain")
+	reviewers, err := s.store.ListReviewers(r.Context(), domain, true)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to load reviewer leaderboard")
+		return
+	}
+	entries := make([]models.ReviewerLeaderboardEntry, 0, len(reviewers))
+	for _, rev := range reviewers {
+		entries = append(entries, models.ReviewerLeaderboardEntry{
+			Reviewer:         rev,
+			AgreementRatePct: reviewerAgreementRate(rev),
+		})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].Reviewer.QuorumAgreements != entries[j].Reviewer.QuorumAgreements {
+			return entries[i].Reviewer.QuorumAgreements > entries[j].Reviewer.QuorumAgreements
+		}
+		if entries[i].AgreementRatePct != entries[j].AgreementRatePct {
+			return entries[i].AgreementRatePct > entries[j].AgreementRatePct
+		}
+		if entries[i].Reviewer.VerdictsSubmitted != entries[j].Reviewer.VerdictsSubmitted {
+			return entries[i].Reviewer.VerdictsSubmitted > entries[j].Reviewer.VerdictsSubmitted
+		}
+		return entries[i].Reviewer.Address < entries[j].Reviewer.Address
+	})
+	offset, limit := parsePagination(r)
+	page, total := paginateSlice(entries, offset, limit)
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"reviewers": page,
+		"total":     total,
+		"limit":     limit,
+		"offset":    offset,
+	})
+}
+
 func (s *Server) handleGetReviewerStats(w http.ResponseWriter, r *http.Request) {
 	rev, ok := s.loadReviewer(w, r)
 	if !ok {
@@ -604,13 +710,9 @@ func (s *Server) handleGetReviewerStats(w http.ResponseWriter, r *http.Request) 
 	if votes == nil {
 		votes = []models.VerdictVote{}
 	}
-	var rate float64
-	if rev.VerdictsSubmitted > 0 {
-		rate = float64(rev.QuorumAgreements) * 100 / float64(rev.VerdictsSubmitted)
-	}
 	s.writeJSON(w, http.StatusOK, models.ReviewerStats{
 		Reviewer:         *rev,
-		AgreementRatePct: rate,
+		AgreementRatePct: reviewerAgreementRate(*rev),
 		VerdictsIndexed:  len(votes),
 		RecentVerdicts:   votes,
 	})

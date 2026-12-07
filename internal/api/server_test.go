@@ -505,3 +505,134 @@ func TestBountiesCSVExportAndCommitmentsDetail(t *testing.T) {
 		t.Fatalf("unexpected CSV rows: %+v", records)
 	}
 }
+
+func TestDomainsCertExportFiltersAndReviewerLeaderboard(t *testing.T) {
+	st := store.NewMemoryStore()
+	ctx := context.Background()
+
+	_ = st.UpsertBounty(ctx, models.Bounty{
+		ID:             1,
+		Sponsor:        "GSPONSOR1",
+		Title:          "Open Systems Bounty",
+		ArtifactHash:   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Domain:         "CS_SYS",
+		RewardAmount:   100_0000000,
+		ReviewerPool:   20_0000000,
+		RequiredQuorum: 2,
+		Status:         "Open",
+	})
+	_ = st.UpsertBounty(ctx, models.Bounty{
+		ID:             2,
+		Sponsor:        "GSPONSOR2",
+		Title:          "Finalized Bio Bounty",
+		ArtifactHash:   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		Domain:         "BIOMED",
+		RewardAmount:   200_0000000,
+		ReviewerPool:   40_0000000,
+		RequiredQuorum: 2,
+		Status:         "Finalized",
+	})
+
+	_ = st.UpsertCertificate(ctx, models.Certificate{
+		CertID:       1,
+		BountyID:     2,
+		ArtifactHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		Domain:       "BIOMED",
+		Replicator:   "GREP_BIO",
+		Outcome:      "Reproduced",
+		QuorumVotes:  2,
+		IssuedAt:     1700000100,
+		Disputed:     false,
+	})
+	_ = st.UpsertCertificate(ctx, models.Certificate{
+		CertID:       2,
+		BountyID:     3,
+		ArtifactHash: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+		Domain:       "CS_SYS",
+		Replicator:   "GREP_CS",
+		Outcome:      "FailedToReproduce",
+		QuorumVotes:  2,
+		IssuedAt:     1700000200,
+		Disputed:     true,
+	})
+
+	_ = st.UpsertReviewer(ctx, models.Reviewer{
+		Address:           "GREV_TOP",
+		Domain:            "CS_SYS",
+		Active:            true,
+		VerdictsSubmitted: 10,
+		QuorumAgreements:  9,
+	})
+	_ = st.UpsertReviewer(ctx, models.Reviewer{
+		Address:           "GREV_MID",
+		Domain:            "CS_SYS",
+		Active:            true,
+		VerdictsSubmitted: 4,
+		QuorumAgreements:  3,
+	})
+	_ = st.UpsertReviewer(ctx, models.Reviewer{
+		Address:           "GREV_INACTIVE",
+		Domain:            "CS_SYS",
+		Active:            false,
+		VerdictsSubmitted: 20,
+		QuorumAgreements:  20,
+	})
+
+	srv := NewServer(config.Config{AllowedOrigins: "*"}, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. Domain summaries
+	domResp, err := http.Get(ts.URL + "/api/v1/domains")
+	if err != nil || domResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/domains failed: %v", err)
+	}
+	var domOut struct {
+		Domains []models.DomainSummary `json:"domains"`
+	}
+	_ = json.NewDecoder(domResp.Body).Decode(&domOut)
+	domResp.Body.Close()
+	if len(domOut.Domains) != 2 || domOut.Domains[0].Domain != "BIOMED" || domOut.Domains[1].ActiveReviewers != 2 {
+		t.Fatalf("unexpected domain summaries: %+v", domOut.Domains)
+	}
+
+	// 2. Certificate filters (outcome + disputed) and CSV export
+	certResp, err := http.Get(ts.URL + "/api/v1/certificates?outcome=FailedToReproduce&disputed=true")
+	if err != nil || certResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET filtered certificates failed: %v", err)
+	}
+	var certPage struct {
+		Total        int                  `json:"total"`
+		Certificates []models.Certificate `json:"certificates"`
+	}
+	_ = json.NewDecoder(certResp.Body).Decode(&certPage)
+	certResp.Body.Close()
+	if certPage.Total != 1 || certPage.Certificates[0].CertID != 2 {
+		t.Fatalf("expected cert #2 only, got %+v", certPage)
+	}
+
+	csvResp, err := http.Get(ts.URL + "/api/v1/certificates/export.csv?domain=BIOMED&disputed=false")
+	if err != nil || csvResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/certificates/export.csv failed: %v", err)
+	}
+	defer csvResp.Body.Close()
+	rows, err := csv.NewReader(csvResp.Body).ReadAll()
+	if err != nil || len(rows) != 2 || rows[1][0] != "1" || rows[1][6] != "GREP_BIO" {
+		t.Fatalf("unexpected certificate CSV rows: err=%v rows=%+v", err, rows)
+	}
+
+	// 3. Reviewer leaderboard excludes inactive reviewers and orders by agreement count
+	lbResp, err := http.Get(ts.URL + "/api/v1/reviewers/leaderboard?domain=CS_SYS")
+	if err != nil || lbResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/reviewers/leaderboard failed: %v", err)
+	}
+	var lbOut struct {
+		Total     int                               `json:"total"`
+		Reviewers []models.ReviewerLeaderboardEntry `json:"reviewers"`
+	}
+	_ = json.NewDecoder(lbResp.Body).Decode(&lbOut)
+	lbResp.Body.Close()
+	if lbOut.Total != 2 || lbOut.Reviewers[0].Reviewer.Address != "GREV_TOP" || lbOut.Reviewers[0].AgreementRatePct != 90 {
+		t.Fatalf("unexpected reviewer leaderboard: %+v", lbOut)
+	}
+}
