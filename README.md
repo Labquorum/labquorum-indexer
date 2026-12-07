@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache 2.0" />
 </p>
 
-# LabQuorum — Indexer & API | [Documentation](https://labquorum.github.io/labquorum-web/)
+# LabQuorum — Indexer & API | [Live App](https://labquorum.vercel.app) | [Documentation](https://labquorum.github.io/labquorum-web/)
 
 Go Soroban RPC event indexer, PostgreSQL persistence layer, and REST API for the **LabQuorum** open-science replication protocol on Stellar.
 
@@ -51,7 +51,7 @@ It polls `getEvents` from Soroban RPC for `bounty_escrow`, `reviewer_registry`, 
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Labquorum/labquorum-indexer)
 
-The button reads [`render.yaml`](render.yaml): a free PostgreSQL database plus the indexer (Docker), pre-configured for the live Testnet contracts. Render prompts for `PUBLIC_APP_URL` (the web app's URL, used for feed links; it can be left empty and set later).
+The button reads [`render.yaml`](render.yaml): a free PostgreSQL database plus the indexer (Docker), pre-configured for the live Testnet contracts. `PUBLIC_APP_URL` defaults to the live web app (https://labquorum.vercel.app) so feed entries link to its pages. The web app expects the indexer at `https://labquorum-indexer.onrender.com`; if Render assigns a different URL, update `NEXT_PUBLIC_INDEXER_URL` in the Vercel project.
 
 ## Quick Start
 

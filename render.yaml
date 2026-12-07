@@ -37,7 +37,7 @@ services:
       - key: TRUST_PROXY_HEADERS
         value: "true"
       - key: PUBLIC_APP_URL
-        sync: false
+        value: https://labquorum.vercel.app
 
 databases:
   - name: labquorum-db
