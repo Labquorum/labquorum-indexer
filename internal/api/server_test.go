@@ -891,6 +891,11 @@ func TestActivityAtomFeed(t *testing.T) {
 	if f.Title != "LabQuorum activity: bounty #1" || len(f.Entries) != 1 || f.Entries[0].Link.Href != "https://app.example.org/bounties/1" {
 		t.Fatalf("unexpected filtered feed: %+v", f)
 	}
+	_ = st.RecordActivity(ctx, models.ActivityEvent{ID: "e3", Ledger: 12, At: 1_796_700_000, Kind: "reviewer_registered", Actor: "GREVIEWER", Domain: "BIOMED"})
+	f = fetch(t, appTS.URL, "/api/v1/activity/feed.xml?actor=GREVIEWER")
+	if len(f.Entries) != 1 || f.Entries[0].Link.Href != "https://app.example.org/reviewers/GREVIEWER" || f.Entries[0].Title != "GREVIEWER joined the BIOMED reviewer pool" {
+		t.Fatalf("unexpected reviewer feed: %+v", f)
+	}
 	if resp, err := http.Get(appTS.URL + "/api/v1/activity/feed.xml?cert_id=nope"); err != nil || resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 for bad cert_id, got %v %v", resp, err)
 	}

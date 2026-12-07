@@ -43,8 +43,10 @@ func activityLinks(e models.ActivityEvent) (appPath, apiPath string) {
 		return fmt.Sprintf("/bounties/%d", *e.BountyID), fmt.Sprintf("/api/v1/bounties/%d", *e.BountyID)
 	case e.Kind == "steward_updated":
 		return "/steward", "/api/v1/stewards"
+	case strings.HasPrefix(e.Kind, "reviewer_") && e.Actor != "":
+		return "/reviewers/" + url.PathEscape(e.Actor), "/api/v1/reviewers/" + url.PathEscape(e.Actor)
 	case e.Actor != "":
-		return "/replicators/" + url.PathEscape(e.Actor), "/api/v1/reviewers/" + url.PathEscape(e.Actor)
+		return "/replicators/" + url.PathEscape(e.Actor), "/api/v1/replicators/" + url.PathEscape(e.Actor)
 	default:
 		return "/", "/api/v1/activity"
 	}
