@@ -114,3 +114,23 @@ CREATE TABLE IF NOT EXISTS certificate_challenges (
 
 CREATE INDEX IF NOT EXISTS idx_certificate_challenges_cert ON certificate_challenges (cert_id);
 CREATE INDEX IF NOT EXISTS idx_certificate_challenges_status ON certificate_challenges (status);
+
+CREATE TABLE IF NOT EXISTS activity_events (
+    id TEXT PRIMARY KEY,
+    ledger BIGINT NOT NULL DEFAULT 0,
+    at BIGINT NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL,
+    contract TEXT NOT NULL DEFAULT '',
+    bounty_id BIGINT,
+    cert_id BIGINT,
+    challenge_id BIGINT,
+    actor TEXT NOT NULL DEFAULT '',
+    domain TEXT NOT NULL DEFAULT '',
+    amount BIGINT NOT NULL DEFAULT 0,
+    detail TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_events_ledger ON activity_events (ledger DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_activity_events_bounty ON activity_events (bounty_id);
+CREATE INDEX IF NOT EXISTS idx_activity_events_cert ON activity_events (cert_id);
+CREATE INDEX IF NOT EXISTS idx_activity_events_actor ON activity_events (actor);

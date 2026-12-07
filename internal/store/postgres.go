@@ -738,3 +738,53 @@ func (p *PostgresStore) ListChallenges(ctx context.Context, f ChallengeFilter) (
 	}
 	return out, rows.Err()
 }
+
+func (p *PostgresStore) RecordActivity(ctx context.Context, a models.ActivityEvent) error {
+	_, err := p.pool.Exec(ctx, `
+		INSERT INTO activity_events (
+			id, ledger, at, kind, contract, bounty_id, cert_id, challenge_id, actor, domain, amount, detail
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		ON CONFLICT (id) DO NOTHING`,
+		a.ID, a.Ledger, a.At, a.Kind, a.Contract, a.BountyID, a.CertID, a.ChallengeID, a.Actor, a.Domain, a.Amount, a.Detail)
+	if err != nil {
+		return fmt.Errorf("record activity: %w", err)
+	}
+	return nil
+}
+
+func (p *PostgresStore) ListActivity(ctx context.Context, f ActivityFilter) ([]models.ActivityEvent, int, error) {
+	const where = `
+		WHERE ($1 = 0 OR bounty_id = $1)
+		  AND ($2 = 0 OR cert_id = $2)
+		  AND ($3 = '' OR actor = $3)
+		  AND ($4 = '' OR kind = $4)`
+	args := []any{f.BountyID, f.CertID, f.Actor, f.Kind}
+
+	var total int
+	if err := p.pool.QueryRow(ctx, `SELECT COUNT(*) FROM activity_events`+where, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count activity: %w", err)
+	}
+
+	limit := any(nil)
+	if f.Limit > 0 {
+		limit = f.Limit
+	}
+	rows, err := p.pool.Query(ctx, `
+		SELECT id, ledger, at, kind, contract, bounty_id, cert_id, challenge_id, actor, domain, amount, detail
+		FROM activity_events`+where+`
+		ORDER BY ledger DESC, id DESC
+		LIMIT $5 OFFSET $6`, append(args, limit, f.Offset)...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list activity: %w", err)
+	}
+	defer rows.Close()
+	out := []models.ActivityEvent{}
+	for rows.Next() {
+		var a models.ActivityEvent
+		if err := rows.Scan(&a.ID, &a.Ledger, &a.At, &a.Kind, &a.Contract, &a.BountyID, &a.CertID, &a.ChallengeID, &a.Actor, &a.Domain, &a.Amount, &a.Detail); err != nil {
+			return nil, 0, fmt.Errorf("scan activity: %w", err)
+		}
+		out = append(out, a)
+	}
+	return out, total, rows.Err()
+}

@@ -778,3 +778,51 @@ func TestReplicatorProfileAndLeaderboard(t *testing.T) {
 		t.Fatalf("unexpected domain leaderboard: %+v", lb)
 	}
 }
+
+func TestActivityEndpoint(t *testing.T) {
+	st := store.NewMemoryStore()
+	ctx := context.Background()
+	b1, b2, c1 := int64(1), int64(2), int64(9)
+	_ = st.RecordActivity(ctx, models.ActivityEvent{ID: "a", Ledger: 10, Kind: "bounty_created", BountyID: &b1, Actor: "GSPON"})
+	_ = st.RecordActivity(ctx, models.ActivityEvent{ID: "b", Ledger: 11, Kind: "bounty_created", BountyID: &b2, Actor: "GSPON"})
+	_ = st.RecordActivity(ctx, models.ActivityEvent{ID: "c", Ledger: 12, Kind: "certificate_minted", BountyID: &b1, CertID: &c1, Actor: "GREP"})
+
+	srv := NewServer(config.Config{AllowedOrigins: "*"}, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	type page struct {
+		Events []models.ActivityEvent `json:"events"`
+		Total  int                    `json:"total"`
+		Limit  int                    `json:"limit"`
+	}
+	get := func(path string, want int) page {
+		t.Helper()
+		resp, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("GET %s: status %d, want %d", path, resp.StatusCode, want)
+		}
+		var p page
+		_ = json.NewDecoder(resp.Body).Decode(&p)
+		return p
+	}
+
+	if p := get("/api/v1/activity", http.StatusOK); p.Total != 3 || p.Events[0].ID != "c" || p.Limit != 20 {
+		t.Fatalf("expected newest-first feed of 3, got %+v", p)
+	}
+	if p := get("/api/v1/activity?bounty_id=1", http.StatusOK); p.Total != 2 {
+		t.Fatalf("expected 2 events for bounty 1, got %d", p.Total)
+	}
+	if p := get("/api/v1/activity?cert_id=9", http.StatusOK); p.Total != 1 || p.Events[0].Kind != "certificate_minted" {
+		t.Fatalf("unexpected cert filter result %+v", p)
+	}
+	if p := get("/api/v1/activity?actor=GSPON&kind=bounty_created&limit=1&offset=1", http.StatusOK); p.Total != 2 || len(p.Events) != 1 || p.Events[0].ID != "a" {
+		t.Fatalf("unexpected paged actor feed %+v", p)
+	}
+	get("/api/v1/activity?bounty_id=x", http.StatusBadRequest)
+	get("/api/v1/activity?cert_id=-1", http.StatusBadRequest)
+}

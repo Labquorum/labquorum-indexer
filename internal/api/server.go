@@ -69,6 +69,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /openapi.yaml", s.handleOpenAPISpec)
 	s.mux.HandleFunc("GET /docs", s.handleAPIDocs)
 	s.mux.HandleFunc("GET /api/v1/stats", s.handleStats)
+	s.mux.HandleFunc("GET /api/v1/activity", s.handleListActivity)
 	s.mux.HandleFunc("GET /api/v1/domains", s.handleListDomains)
 	s.mux.HandleFunc("GET /api/v1/bounties", s.handleListBounties)
 	s.mux.HandleFunc("GET /api/v1/bounties/search", s.handleSearchBounties)
@@ -816,6 +817,46 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handleListActivity(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	offset, limit := parsePagination(r)
+	filter := store.ActivityFilter{
+		Actor:  strings.TrimSpace(q.Get("actor")),
+		Kind:   strings.TrimSpace(q.Get("kind")),
+		Limit:  limit,
+		Offset: offset,
+	}
+	for _, p := range []struct {
+		name string
+		dst  *int64
+	}{{"bounty_id", &filter.BountyID}, {"cert_id", &filter.CertID}} {
+		raw := strings.TrimSpace(q.Get(p.name))
+		if raw == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			s.writeError(w, http.StatusBadRequest, "invalid "+p.name)
+			return
+		}
+		*p.dst = id
+	}
+	items, total, err := s.store.ListActivity(r.Context(), filter)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to list activity")
+		return
+	}
+	if items == nil {
+		items = []models.ActivityEvent{}
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"events": items,
+		"total":  total,
+		"limit":  limit,
+		"offset": offset,
 	})
 }
 

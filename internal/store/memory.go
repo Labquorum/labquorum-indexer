@@ -19,6 +19,7 @@ type MemoryStore struct {
 	commitments  map[int64]map[string]models.VerdictCommitment
 	certificates map[int64]models.Certificate
 	challenges   map[int64]models.CertificateChallenge
+	activity     map[string]models.ActivityEvent
 	metadata     map[string]models.BountyMetadata
 }
 
@@ -31,6 +32,7 @@ func NewMemoryStore() *MemoryStore {
 		commitments:  make(map[int64]map[string]models.VerdictCommitment),
 		certificates: make(map[int64]models.Certificate),
 		challenges:   make(map[int64]models.CertificateChallenge),
+		activity:     make(map[string]models.ActivityEvent),
 		metadata:     make(map[string]models.BountyMetadata),
 	}
 }
@@ -512,4 +514,47 @@ func (m *MemoryStore) ListChallenges(_ context.Context, f ChallengeFilter) ([]mo
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ChallengeID > out[j].ChallengeID })
 	return out, nil
+}
+
+func (m *MemoryStore) RecordActivity(_ context.Context, a models.ActivityEvent) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.activity[a.ID] = a
+	return nil
+}
+
+func (m *MemoryStore) ListActivity(_ context.Context, f ActivityFilter) ([]models.ActivityEvent, int, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]models.ActivityEvent, 0, len(m.activity))
+	for _, a := range m.activity {
+		if f.BountyID > 0 && (a.BountyID == nil || *a.BountyID != f.BountyID) {
+			continue
+		}
+		if f.CertID > 0 && (a.CertID == nil || *a.CertID != f.CertID) {
+			continue
+		}
+		if f.Actor != "" && a.Actor != f.Actor {
+			continue
+		}
+		if f.Kind != "" && a.Kind != f.Kind {
+			continue
+		}
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Ledger != out[j].Ledger {
+			return out[i].Ledger > out[j].Ledger
+		}
+		return out[i].ID > out[j].ID
+	})
+	total := len(out)
+	if f.Offset >= total {
+		return []models.ActivityEvent{}, total, nil
+	}
+	out = out[f.Offset:]
+	if f.Limit > 0 && len(out) > f.Limit {
+		out = out[:f.Limit]
+	}
+	return out, total, nil
 }

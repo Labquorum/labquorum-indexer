@@ -242,16 +242,48 @@ func (idx *Indexer) HandleRawEvent(ctx context.Context, ev soroban.RawEvent) err
 	if err != nil {
 		return err
 	}
-	return idx.ApplyDecodedEvent(ctx, ev.Ledger, topics, val)
+	return idx.ApplyEvent(ctx, EventMeta{
+		ID:       ev.ID,
+		Ledger:   ev.Ledger,
+		ClosedAt: parseLedgerClosedAt(ev.LedgerAt),
+		Contract: ev.ContractID,
+	}, topics, val)
 }
 
+// EventMeta carries the RPC envelope fields of a contract event.
+type EventMeta struct {
+	ID       string
+	Ledger   uint64
+	ClosedAt int64
+	Contract string
+}
+
+// ApplyDecodedEvent applies an event that has no RPC envelope (used by tests and replays).
 func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics []xdr.ScVal, value xdr.ScVal) error {
+	return idx.ApplyEvent(ctx, EventMeta{Ledger: ledger}, topics, value)
+}
+
+// ApplyEvent updates indexed state for one event and records it in the activity feed.
+func (idx *Indexer) ApplyEvent(ctx context.Context, meta EventMeta, topics []xdr.ScVal, value xdr.ScVal) error {
 	if len(topics) == 0 {
 		return nil
 	}
+	ts := meta.ClosedAt
+	if ts == 0 {
+		ts = time.Now().Unix()
+	}
+	if err := idx.applyState(ctx, meta.Ledger, ts, topics, value); err != nil {
+		return err
+	}
+	if err := idx.recordActivity(ctx, meta, ts, topics, value); err != nil {
+		idx.logger.Warn("failed to record activity", "id", meta.ID, "error", err)
+	}
+	return nil
+}
+
+func (idx *Indexer) applyState(ctx context.Context, ledger uint64, ts int64, topics []xdr.ScVal, value xdr.ScVal) error {
 	name := soroban.ScValToString(topics[0])
 	fields := soroban.ScValMapToGo(value)
-	ts := parseTimestamp(ledger)
 
 	switch name {
 	case "reviewer_registered":
@@ -595,9 +627,14 @@ func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics
 	return nil
 }
 
-func parseTimestamp(ledger uint64) int64 {
-	if ledger == 0 {
-		return time.Now().Unix()
+// parseLedgerClosedAt converts the RPC ledgerClosedAt (RFC 3339) to Unix seconds, or 0 if absent.
+func parseLedgerClosedAt(raw string) int64 {
+	if raw == "" {
+		return 0
 	}
-	return time.Now().Unix()
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return 0
+	}
+	return t.Unix()
 }

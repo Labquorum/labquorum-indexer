@@ -32,6 +32,17 @@ type CertificateFilter struct {
 	Disputed     *bool
 }
 
+// ActivityFilter narrows the activity feed. Zero values mean "any".
+// Actor matches the event's actor address. Limit <= 0 means no limit.
+type ActivityFilter struct {
+	BountyID int64
+	CertID   int64
+	Actor    string
+	Kind     string
+	Limit    int
+	Offset   int
+}
+
 type ChallengeFilter struct {
 	CertID     int64
 	Status     string
@@ -74,6 +85,9 @@ type Store interface {
 	ResolveChallenge(ctx context.Context, challengeID int64, upheld bool, resolver string, resolvedAt int64) error
 	GetChallenge(ctx context.Context, challengeID int64) (*models.CertificateChallenge, error)
 	ListChallenges(ctx context.Context, filter ChallengeFilter) ([]models.CertificateChallenge, error)
+
+	RecordActivity(ctx context.Context, a models.ActivityEvent) error
+	ListActivity(ctx context.Context, filter ActivityFilter) ([]models.ActivityEvent, int, error)
 
 	UpsertMetadata(ctx context.Context, m models.BountyMetadata) error
 	GetMetadata(ctx context.Context, artifactHash string) (*models.BountyMetadata, error)

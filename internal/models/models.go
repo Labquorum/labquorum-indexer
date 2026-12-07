@@ -158,3 +158,19 @@ type ReplicatorProfile struct {
 	LastCertifiedAt   int64         `json:"last_certified_at"`
 	Certificates      []Certificate `json:"certificates,omitempty"`
 }
+
+// ActivityEvent is one indexed contract event, flattened for timelines.
+type ActivityEvent struct {
+	ID          string `json:"id"`
+	Ledger      int64  `json:"ledger"`
+	At          int64  `json:"at"`
+	Kind        string `json:"kind"`
+	Contract    string `json:"contract,omitempty"`
+	BountyID    *int64 `json:"bounty_id,omitempty"`
+	CertID      *int64 `json:"cert_id,omitempty"`
+	ChallengeID *int64 `json:"challenge_id,omitempty"`
+	Actor       string `json:"actor,omitempty"`
+	Domain      string `json:"domain,omitempty"`
+	Amount      int64  `json:"amount,omitempty"`
+	Detail      string `json:"detail,omitempty"`
+}

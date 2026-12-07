@@ -169,6 +169,26 @@ paths:
           description: Replicator profile with certificates (newest first)
         "404":
           description: No certificates indexed for this address
+  /api/v1/activity:
+    get:
+      summary: Protocol activity timeline built from every indexed contract event, newest first
+      description: >-
+        Each entry carries the event kind (e.g. bounty_created, verdict_cast, certificate_minted,
+        challenge_opened), ledger, ledger close time, the related bounty/certificate/challenge ids,
+        the acting address, domain, amount in stroops and a short detail (verdict, outcome, Upheld/Rejected).
+        Events indexed before this endpoint existed appear only after a resync from START_LEDGER.
+      parameters:
+        - { name: bounty_id, in: query, schema: { type: integer } }
+        - { name: cert_id, in: query, schema: { type: integer } }
+        - { name: actor, in: query, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 100 } }
+        - { name: offset, in: query, schema: { type: integer } }
+      responses:
+        "200":
+          description: "{ events: ActivityEvent[], total, limit, offset }"
+        "400":
+          description: Invalid bounty_id or cert_id
   /api/v1/challenges:
     get:
       summary: List public certificate challenges (newest first)

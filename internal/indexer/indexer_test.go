@@ -144,6 +144,43 @@ func TestIndexerLifecycleEvents(t *testing.T) {
 		t.Fatalf("unexpected certificates: %+v", certs)
 	}
 
+	// Every lifecycle event lands in the activity feed, newest first, with context filled in.
+	feed, total, err := st.ListActivity(ctx, store.ActivityFilter{BountyID: 1})
+	if err != nil {
+		t.Fatalf("list activity: %v", err)
+	}
+	if total != 5 || len(feed) != 5 {
+		t.Fatalf("expected 5 activity events for bounty 1, got %d: %+v", total, feed)
+	}
+	if feed[len(feed)-1].Kind != "bounty_created" || feed[len(feed)-1].Actor != "GSPONSOR123" || feed[len(feed)-1].Amount != 100_0000000 {
+		t.Fatalf("unexpected oldest activity: %+v", feed[len(feed)-1])
+	}
+	byKind := map[string]models.ActivityEvent{}
+	for _, a := range feed {
+		byKind[a.Kind] = a
+		if a.Domain != "CS_SYS" {
+			t.Fatalf("activity %s missing domain: %+v", a.Kind, a)
+		}
+	}
+	if v := byKind["verdict_cast"]; v.Actor != "GREV1" || v.Detail != "Reproduced" {
+		t.Fatalf("unexpected verdict activity: %+v", v)
+	}
+	if m := byKind["certificate_minted"]; m.CertID == nil || *m.CertID != 1 || m.Actor != "GCLAIMANT456" {
+		t.Fatalf("unexpected mint activity: %+v", m)
+	}
+
+	// Replaying an event is idempotent.
+	_ = idx.ApplyDecodedEvent(ctx, 102, []xdr.ScVal{sym("verdict_cast"), u64v(1), strv("GREV1")}, mapv(
+		xdr.ScMapEntry{Key: sym("verdict"), Val: sym("Reproduced")},
+		xdr.ScMapEntry{Key: sym("notes_hash"), Val: bytesv(hash)},
+	))
+	if _, total, _ := st.ListActivity(ctx, store.ActivityFilter{Kind: "verdict_cast"}); total != 1 {
+		t.Fatalf("replayed verdict duplicated activity: total %d", total)
+	}
+	if page, total, _ := st.ListActivity(ctx, store.ActivityFilter{Actor: "GCLAIMANT456", Limit: 1}); total != 2 || len(page) != 1 || page[0].Kind != "certificate_minted" {
+		t.Fatalf("unexpected actor activity page: total %d %+v", total, page)
+	}
+
 	// Verify steward_updated assign/revoke, bounty_topped_up, and bounty_expired
 	if err := idx.ApplyDecodedEvent(ctx, 110, []xdr.ScVal{
 		sym("steward_updated"),
@@ -561,5 +598,33 @@ func TestIndexerCertificateChallengeEvents(t *testing.T) {
 	))
 	if err == nil {
 		t.Fatalf("expected error resolving unknown challenge")
+	}
+}
+
+func TestParseLedgerClosedAt(t *testing.T) {
+	if got := parseLedgerClosedAt("2026-12-07T10:00:00Z"); got != 1796637600 {
+		t.Fatalf("unexpected unix time %d", got)
+	}
+	if parseLedgerClosedAt("") != 0 || parseLedgerClosedAt("not-a-time") != 0 {
+		t.Fatal("expected 0 for empty or invalid timestamps")
+	}
+}
+
+func TestApplyEventUsesLedgerCloseTimeAndRPCID(t *testing.T) {
+	st := store.NewMemoryStore()
+	idx := New(soroban.NewRPCClient("http://localhost"), st, nil, 0, time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := context.Background()
+	meta := EventMeta{ID: "0000000500-0000000001", Ledger: 500, ClosedAt: 1_700_000_000, Contract: "CREG"}
+	if err := idx.ApplyEvent(ctx, meta, []xdr.ScVal{sym("reviewer_registered"), strv("GREV9"), sym("BIOMED")},
+		mapv(xdr.ScMapEntry{Key: sym("affiliation_hash"), Val: strv("aff")})); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	r, err := st.GetReviewer(ctx, "GREV9")
+	if err != nil || r.RegisteredAt != 1_700_000_000 {
+		t.Fatalf("expected registered_at from ledger close time, got %+v (%v)", r, err)
+	}
+	feed, _, _ := st.ListActivity(ctx, store.ActivityFilter{})
+	if len(feed) != 1 || feed[0].ID != meta.ID || feed[0].Contract != "CREG" || feed[0].At != 1_700_000_000 || feed[0].Domain != "BIOMED" {
+		t.Fatalf("unexpected activity: %+v", feed)
 	}
 }
