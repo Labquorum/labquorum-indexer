@@ -130,6 +130,9 @@ func activitySentence(e models.ActivityEvent) string {
 	case "certificate_disputed":
 		return cert + " flagged as disputed"
 	case "challenge_opened":
+		if e.Amount > 0 {
+			return fmt.Sprintf("%s opened %s against %s, bonding %s", who, challenge, cert, formatUSDC(e.Amount))
+		}
 		return fmt.Sprintf("%s opened %s against %s", who, challenge, cert)
 	case "challenge_bond_settled":
 		if e.Detail == "refunded" {

@@ -3,6 +3,8 @@ package indexer
 import (
 	"context"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/stellar/go-stellar-sdk/xdr"
@@ -185,45 +187,133 @@ func (idx *Indexer) SyncOnce(ctx context.Context) error {
 		fromLedger++
 	}
 
-	res, err := idx.rpc.GetEvents(ctx, soroban.GetEventsParams{
-		StartLedger: fromLedger,
-		Filters: []soroban.EventFilter{
-			{
-				Type:        "contract",
-				ContractIDs: idx.contractIDs,
-			},
-		},
-		Pagination: &soroban.Pagination{Limit: 100},
-	})
+	checkpoint, err := idx.syncEvents(ctx, fromLedger)
+	if checkpoint > 0 {
+		if serr := idx.store.SetLastLedger(ctx, int64(checkpoint)); serr != nil {
+			if idx.metrics != nil {
+				idx.metrics.IncSyncErrors()
+			}
+			return serr
+		}
+	}
 	if err != nil {
 		if idx.metrics != nil {
 			idx.metrics.IncSyncErrors()
 		}
 		return err
 	}
-
-	for _, ev := range res.Events {
-		if err := idx.HandleRawEvent(ctx, ev); err != nil {
-			idx.logger.Warn("failed to handle contract event", "id", ev.ID, "error", err)
-			continue
-		}
-		if idx.metrics != nil {
-			idx.metrics.IncEventsIndexed(1)
-		}
-	}
-
-	if res.LatestLedger > 0 {
-		if err := idx.store.SetLastLedger(ctx, int64(res.LatestLedger)); err != nil {
-			if idx.metrics != nil {
-				idx.metrics.IncSyncErrors()
-			}
-			return err
-		}
-	}
 	if idx.metrics != nil {
 		idx.metrics.SetLastSyncUnix(time.Now().Unix())
 	}
 	return nil
+}
+
+const (
+	eventsPageSize  = 100
+	maxPagesPerSync = 50
+)
+
+// syncEvents pages through contract events from fromLedger using the RPC cursor and applies
+// them in order. It returns the ledger up to which every event has been applied (0 if none).
+//
+// Events of the last ledger seen in a page are held back until a later page (or the end of
+// the stream) shows that ledger is complete. The checkpoint therefore always falls on a ledger
+// boundary: if the RPC fails mid-stream or the page cap is reached, the next sync resumes at
+// the first incomplete ledger and no event is applied twice or skipped.
+func (idx *Indexer) syncEvents(ctx context.Context, fromLedger uint64) (uint64, error) {
+	params := soroban.GetEventsParams{
+		StartLedger: fromLedger,
+		Filters: []soroban.EventFilter{{
+			Type:        "contract",
+			ContractIDs: idx.contractIDs,
+		}},
+		Pagination: &soroban.Pagination{Limit: eventsPageSize},
+	}
+	var (
+		held       []soroban.RawEvent // events of the newest, possibly incomplete, ledger
+		checkpoint uint64
+	)
+	apply := func(evs []soroban.RawEvent) {
+		for _, ev := range evs {
+			if err := idx.HandleRawEvent(ctx, ev); err != nil {
+				idx.logger.Warn("failed to handle contract event", "id", ev.ID, "error", err)
+				continue
+			}
+			if idx.metrics != nil {
+				idx.metrics.IncEventsIndexed(1)
+			}
+		}
+	}
+	// heldBoundary is the last ledger known to be complete while events are held back.
+	heldBoundary := func() uint64 {
+		if len(held) == 0 || held[0].Ledger == 0 {
+			return checkpoint
+		}
+		return held[0].Ledger - 1
+	}
+
+	for page := 0; ; page++ {
+		if page == maxPagesPerSync {
+			idx.logger.Info("event backlog exceeds one sync; resuming next tick", "checkpoint", heldBoundary())
+			return heldBoundary(), nil
+		}
+		res, err := idx.rpc.GetEvents(ctx, params)
+		if err != nil && page == 0 && params.StartLedger > 0 {
+			// The RPC rejects start ledgers outside [oldest, latest]. Ahead of latest means we are
+			// caught up. Behind oldest means those ledgers aged out of retention and can no longer
+			// be fetched from this RPC, so continue from the oldest retained ledger.
+			if h, herr := idx.rpc.GetHealth(ctx); herr == nil {
+				switch {
+				case params.StartLedger > h.LatestLedger:
+					return 0, nil
+				case params.StartLedger < h.OldestLedger:
+					idx.logger.Warn("start ledger is outside RPC retention; skipping unretained ledgers",
+						"from", params.StartLedger, "oldest_retained", h.OldestLedger)
+					params.StartLedger = h.OldestLedger
+					res, err = idx.rpc.GetEvents(ctx, params)
+				}
+			}
+		}
+		if err != nil {
+			return heldBoundary(), err
+		}
+
+		events := append(held, res.Events...)
+		held = nil
+		if len(res.Events) < eventsPageSize {
+			// A short page means the RPC finished scanning its window (Stellar RPC scans a
+			// bounded number of ledgers per request), so every ledger up to the cursor is
+			// complete. Keep going until the window reaches the latest ledger.
+			apply(events)
+			scanned, ok := cursorLedger(res.Cursor)
+			if !ok || scanned >= res.LatestLedger {
+				return res.LatestLedger, nil
+			}
+			checkpoint = scanned
+			params = soroban.GetEventsParams{
+				Filters:    params.Filters,
+				Pagination: &soroban.Pagination{Cursor: res.Cursor, Limit: eventsPageSize},
+			}
+			continue
+		}
+
+		// Hold back the trailing ledger; everything before it is complete.
+		tail := events[len(events)-1].Ledger
+		cut := len(events)
+		for cut > 0 && events[cut-1].Ledger == tail {
+			cut--
+		}
+		apply(events[:cut])
+		held = append(held, events[cut:]...)
+		if cut > 0 {
+			checkpoint = tail - 1
+		}
+
+		params = soroban.GetEventsParams{
+			Filters:    params.Filters,
+			Pagination: &soroban.Pagination{Cursor: res.Cursor, Limit: eventsPageSize},
+		}
+	}
 }
 
 func (idx *Indexer) HandleRawEvent(ctx context.Context, ev soroban.RawEvent) error {
@@ -635,6 +725,20 @@ func (idx *Indexer) applyState(ctx context.Context, ledger uint64, ts int64, top
 	}
 
 	return nil
+}
+
+// cursorLedger extracts the ledger from a getEvents cursor ("<toid>-<index>", where the
+// TOID's high 32 bits are the ledger sequence).
+func cursorLedger(cursor string) (uint64, bool) {
+	toid, _, found := strings.Cut(cursor, "-")
+	if !found || toid == "" {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(toid, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n >> 32, true
 }
 
 // parseLedgerClosedAt converts the RPC ledgerClosedAt (RFC 3339) to Unix seconds, or 0 if absent.

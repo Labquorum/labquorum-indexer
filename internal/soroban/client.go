@@ -177,6 +177,21 @@ func (c *RPCClient) GetLatestLedger(ctx context.Context) (uint64, error) {
 	return res.Sequence, nil
 }
 
+// Health is the subset of getHealth the indexer uses.
+type Health struct {
+	Status       string `json:"status"`
+	LatestLedger uint64 `json:"latestLedger"`
+	OldestLedger uint64 `json:"oldestLedger"`
+}
+
+func (c *RPCClient) GetHealth(ctx context.Context) (*Health, error) {
+	var res Health
+	if err := c.call(ctx, "getHealth", nil, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *RPCClient) GetEvents(ctx context.Context, params GetEventsParams) (*GetEventsResult, error) {
 	var res GetEventsResult
 	if err := c.call(ctx, "getEvents", params, &res); err != nil {
