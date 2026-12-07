@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -578,7 +577,7 @@ func (s *Server) handleCertificatesFeedXML(w http.ResponseWriter, r *http.Reques
 			ID:      fmt.Sprintf("urn:labquorum:certificate:%d", c.CertID),
 			Updated: ts,
 			Link: atomLink{Href: s.feedLink(r,
-				"/verify?hash="+url.QueryEscape(c.ArtifactHash),
+				fmt.Sprintf("/certificates/%d", c.CertID),
 				fmt.Sprintf("/api/v1/certificates/%d", c.CertID))},
 			Summary: fmt.Sprintf("Artifact %s replicated by %s (%d votes); Report URI: %s", c.ArtifactHash, c.Replicator, c.QuorumVotes, c.ReportURI),
 		})

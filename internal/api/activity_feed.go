@@ -37,8 +37,8 @@ func activityLinks(e models.ActivityEvent) (appPath, apiPath string) {
 	switch {
 	case strings.HasPrefix(e.Kind, "challenge_") && e.ChallengeID != nil && e.CertID != nil:
 		return fmt.Sprintf("/challenges?cert=%d", *e.CertID), fmt.Sprintf("/api/v1/challenges/%d", *e.ChallengeID)
-	case e.Kind == "certificate_disputed" && e.CertID != nil:
-		return fmt.Sprintf("/challenges?cert=%d", *e.CertID), fmt.Sprintf("/api/v1/certificates/%d", *e.CertID)
+	case strings.HasPrefix(e.Kind, "certificate_") && e.CertID != nil:
+		return fmt.Sprintf("/certificates/%d", *e.CertID), fmt.Sprintf("/api/v1/certificates/%d", *e.CertID)
 	case e.BountyID != nil:
 		return fmt.Sprintf("/bounties/%d", *e.BountyID), fmt.Sprintf("/api/v1/bounties/%d", *e.BountyID)
 	case e.Kind == "steward_updated":
