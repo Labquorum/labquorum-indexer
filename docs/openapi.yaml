@@ -227,7 +227,7 @@ paths:
         - { name: id, in: path, required: true, schema: { type: integer } }
       responses:
         "200":
-          description: Challenge JSON with status, evidence hash/URI and resolver
+          description: Challenge JSON with status, evidence hash/URI, resolver, bond_amount (stroops) and bond_recipient (challenger if upheld, replicator if rejected)
         "404":
           description: Challenge not found
   /api/v1/reviewers:

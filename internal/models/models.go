@@ -143,6 +143,10 @@ type CertificateChallenge struct {
 	Status       string  `json:"status"`
 	Resolver     *string `json:"resolver,omitempty"`
 	ResolvedAt   int64   `json:"resolved_at"`
+	// BondAmount is the bond the challenger locked, in token stroops (0 if none).
+	BondAmount int64 `json:"bond_amount"`
+	// BondRecipient is who received the bond at resolution: the challenger if upheld, the replicator if rejected.
+	BondRecipient *string `json:"bond_recipient,omitempty"`
 }
 
 // ReplicatorProfile is a public portfolio of a replicator's certificates and earnings.

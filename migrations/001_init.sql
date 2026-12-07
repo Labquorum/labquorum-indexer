@@ -134,3 +134,7 @@ CREATE INDEX IF NOT EXISTS idx_activity_events_ledger ON activity_events (ledger
 CREATE INDEX IF NOT EXISTS idx_activity_events_bounty ON activity_events (bounty_id);
 CREATE INDEX IF NOT EXISTS idx_activity_events_cert ON activity_events (cert_id);
 CREATE INDEX IF NOT EXISTS idx_activity_events_actor ON activity_events (actor);
+
+-- v0.7.0 challenge bonds
+ALTER TABLE certificate_challenges ADD COLUMN IF NOT EXISTS bond_amount BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE certificate_challenges ADD COLUMN IF NOT EXISTS bond_recipient TEXT;

@@ -83,6 +83,7 @@ type Store interface {
 
 	UpsertChallenge(ctx context.Context, c models.CertificateChallenge) error
 	ResolveChallenge(ctx context.Context, challengeID int64, upheld bool, resolver string, resolvedAt int64) error
+	SettleChallengeBond(ctx context.Context, challengeID int64, recipient string) error
 	GetChallenge(ctx context.Context, challengeID int64) (*models.CertificateChallenge, error)
 	ListChallenges(ctx context.Context, filter ChallengeFilter) ([]models.CertificateChallenge, error)
 

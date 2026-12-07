@@ -558,3 +558,15 @@ func (m *MemoryStore) ListActivity(_ context.Context, f ActivityFilter) ([]model
 	}
 	return out, total, nil
 }
+
+func (m *MemoryStore) SettleChallengeBond(_ context.Context, challengeID int64, recipient string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.challenges[challengeID]
+	if !ok {
+		return ErrNotFound
+	}
+	c.BondRecipient = &recipient
+	m.challenges[challengeID] = c
+	return nil
+}

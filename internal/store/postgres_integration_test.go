@@ -171,7 +171,7 @@ func TestPostgresCertificatesChallengesActivity(t *testing.T) {
 	}
 
 	// Challenge lifecycle: open, list with filters, resolve upheld, dispute the certificate.
-	if err := pg.UpsertChallenge(ctx, models.CertificateChallenge{ChallengeID: 1, CertID: 1, Challenger: "GCHAL_PG", EvidenceHash: hash, EvidenceURI: "ipfs://e", OpenedAt: 40, Status: "Open"}); err != nil {
+	if err := pg.UpsertChallenge(ctx, models.CertificateChallenge{ChallengeID: 1, CertID: 1, Challenger: "GCHAL_PG", EvidenceHash: hash, EvidenceURI: "ipfs://e", OpenedAt: 40, Status: "Open", BondAmount: 50_000_000}); err != nil {
 		t.Fatalf("UpsertChallenge: %v", err)
 	}
 	if open, err := pg.ListChallenges(ctx, ChallengeFilter{CertID: 1, Status: "open"}); err != nil || len(open) != 1 {
@@ -186,6 +186,15 @@ func TestPostgresCertificatesChallengesActivity(t *testing.T) {
 	c, err := pg.GetChallenge(ctx, 1)
 	if err != nil || c.Status != "Upheld" || c.Resolver == nil || *c.Resolver != "GSTEWARD_PG" || c.ResolvedAt != 50 {
 		t.Fatalf("GetChallenge after resolve: %+v %v", c, err)
+	}
+	if err := pg.SettleChallengeBond(ctx, 1, "GCHAL_PG"); err != nil {
+		t.Fatalf("SettleChallengeBond: %v", err)
+	}
+	if c, err := pg.GetChallenge(ctx, 1); err != nil || c.BondAmount != 50_000_000 || c.BondRecipient == nil || *c.BondRecipient != "GCHAL_PG" {
+		t.Fatalf("challenge bond round-trip: %+v %v", c, err)
+	}
+	if err := pg.SettleChallengeBond(ctx, 99, "GX"); err != ErrNotFound {
+		t.Fatalf("expected ErrNotFound settling missing challenge, got %v", err)
 	}
 	if _, err := pg.GetChallenge(ctx, 99); err != ErrNotFound {
 		t.Fatalf("expected ErrNotFound for missing challenge, got %v", err)

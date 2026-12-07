@@ -628,3 +628,52 @@ func TestApplyEventUsesLedgerCloseTimeAndRPCID(t *testing.T) {
 		t.Fatalf("unexpected activity: %+v", feed)
 	}
 }
+
+func TestIndexerChallengeBondEvents(t *testing.T) {
+	st := store.NewMemoryStore()
+	idx := New(soroban.NewRPCClient("http://localhost"), st, nil, 0, time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := context.Background()
+
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(idx.ApplyDecodedEvent(ctx, 600, []xdr.ScVal{sym("challenge_bond_updated")}, mapv(
+		xdr.ScMapEntry{Key: sym("token"), Val: strv("CTOKEN")},
+		xdr.ScMapEntry{Key: sym("amount"), Val: i128v(50_000_000)},
+	)))
+	must(idx.ApplyDecodedEvent(ctx, 601, []xdr.ScVal{sym("challenge_opened"), u64v(2), u64v(1)}, mapv(
+		xdr.ScMapEntry{Key: sym("challenger"), Val: strv("GCHAL")},
+		xdr.ScMapEntry{Key: sym("evidence_hash"), Val: strv("ee")},
+		xdr.ScMapEntry{Key: sym("evidence_uri"), Val: strv("ipfs://e")},
+		xdr.ScMapEntry{Key: sym("bond_amount"), Val: i128v(50_000_000)},
+	)))
+	must(idx.ApplyDecodedEvent(ctx, 602, []xdr.ScVal{sym("challenge_resolved"), u64v(2), u64v(1)}, mapv(
+		xdr.ScMapEntry{Key: sym("resolver"), Val: strv("GADMIN")},
+		xdr.ScMapEntry{Key: sym("upheld"), Val: boolv(false)},
+	)))
+	must(idx.ApplyDecodedEvent(ctx, 602, []xdr.ScVal{sym("challenge_bond_settled"), u64v(2), u64v(1)}, mapv(
+		xdr.ScMapEntry{Key: sym("recipient"), Val: strv("GREPLICATOR")},
+		xdr.ScMapEntry{Key: sym("amount"), Val: i128v(50_000_000)},
+		xdr.ScMapEntry{Key: sym("refunded"), Val: boolv(false)},
+	)))
+
+	c, err := st.GetChallenge(ctx, 2)
+	if err != nil || c.BondAmount != 50_000_000 || c.Status != "Rejected" || c.BondRecipient == nil || *c.BondRecipient != "GREPLICATOR" {
+		t.Fatalf("unexpected bonded challenge: %+v (%v)", c, err)
+	}
+
+	settled, _, _ := st.ListActivity(ctx, store.ActivityFilter{Kind: "challenge_bond_settled"})
+	if len(settled) != 1 || settled[0].Actor != "GREPLICATOR" || settled[0].Amount != 50_000_000 || settled[0].Detail != "paid_to_replicator" {
+		t.Fatalf("unexpected settlement activity: %+v", settled)
+	}
+	opened, _, _ := st.ListActivity(ctx, store.ActivityFilter{Kind: "challenge_opened"})
+	if len(opened) != 1 || opened[0].Amount != 50_000_000 {
+		t.Fatalf("expected bond amount on challenge_opened activity: %+v", opened)
+	}
+	if updated, total, _ := st.ListActivity(ctx, store.ActivityFilter{Kind: "challenge_bond_updated"}); total != 1 || updated[0].Amount != 50_000_000 {
+		t.Fatalf("unexpected bond update activity: %+v", updated)
+	}
+}

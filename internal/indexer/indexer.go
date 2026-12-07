@@ -610,6 +610,7 @@ func (idx *Indexer) applyState(ctx context.Context, ledger uint64, ts int64, top
 			EvidenceURI:  soroban.ScValToString(fields["evidence_uri"]),
 			OpenedAt:     ts,
 			Status:       "Open",
+			BondAmount:   soroban.ScValToInt64(fields["bond_amount"]),
 		})
 
 	case "challenge_resolved":
@@ -621,6 +622,15 @@ func (idx *Indexer) applyState(ctx context.Context, ledger uint64, ts int64, top
 			soroban.ScValToBool(fields["upheld"]),
 			soroban.ScValToString(fields["resolver"]),
 			ts,
+		)
+
+	case "challenge_bond_settled":
+		if len(topics) < 2 {
+			return nil
+		}
+		return idx.store.SettleChallengeBond(ctx,
+			soroban.ScValToInt64(topics[1]),
+			soroban.ScValToString(fields["recipient"]),
 		)
 	}
 

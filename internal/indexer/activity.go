@@ -134,6 +134,16 @@ func activityFromEvent(name string, topics []xdr.ScVal, fields map[string]xdr.Sc
 		}
 	case "challenge_opened":
 		a.ChallengeID, a.CertID, a.Actor = topicInt(1), topicInt(2), field("challenger")
+		a.Amount = fieldInt("bond_amount")
+	case "challenge_bond_settled":
+		a.ChallengeID, a.CertID, a.Actor = topicInt(1), topicInt(2), field("recipient")
+		a.Amount = fieldInt("amount")
+		a.Detail = "paid_to_replicator"
+		if soroban.ScValToBool(fields["refunded"]) {
+			a.Detail = "refunded"
+		}
+	case "challenge_bond_updated":
+		a.Amount = fieldInt("amount")
 	case "challenge_resolved":
 		a.ChallengeID, a.CertID, a.Actor = topicInt(1), topicInt(2), field("resolver")
 		a.Detail = "Rejected"

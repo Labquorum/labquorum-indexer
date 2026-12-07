@@ -670,13 +670,17 @@ func (p *PostgresStore) ListDomainSummaries(ctx context.Context) ([]models.Domai
 func (p *PostgresStore) UpsertChallenge(ctx context.Context, c models.CertificateChallenge) error {
 	_, err := p.pool.Exec(ctx, `
 		INSERT INTO certificate_challenges (
-			challenge_id, cert_id, challenger, evidence_hash, evidence_uri, opened_at, status, resolver, resolved_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+			challenge_id, cert_id, challenger, evidence_hash, evidence_uri, opened_at, status, resolver, resolved_at,
+			bond_amount, bond_recipient
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 		ON CONFLICT (challenge_id) DO UPDATE SET
 			status = EXCLUDED.status,
 			resolver = EXCLUDED.resolver,
-			resolved_at = EXCLUDED.resolved_at`,
-		c.ChallengeID, c.CertID, c.Challenger, c.EvidenceHash, c.EvidenceURI, c.OpenedAt, c.Status, c.Resolver, c.ResolvedAt)
+			resolved_at = EXCLUDED.resolved_at,
+			bond_amount = EXCLUDED.bond_amount,
+			bond_recipient = EXCLUDED.bond_recipient`,
+		c.ChallengeID, c.CertID, c.Challenger, c.EvidenceHash, c.EvidenceURI, c.OpenedAt, c.Status, c.Resolver, c.ResolvedAt,
+		c.BondAmount, c.BondRecipient)
 	if err != nil {
 		return fmt.Errorf("upsert challenge: %w", err)
 	}
@@ -696,13 +700,25 @@ func (p *PostgresStore) ResolveChallenge(ctx context.Context, challengeID int64,
 	return nil
 }
 
-const challengeColumns = `challenge_id, cert_id, challenger, evidence_hash, evidence_uri, opened_at, status, resolver, resolved_at`
+const challengeColumns = `challenge_id, cert_id, challenger, evidence_hash, evidence_uri, opened_at, status, resolver, resolved_at, bond_amount, bond_recipient`
 
 func scanChallenge(row pgx.Row) (models.CertificateChallenge, error) {
 	var c models.CertificateChallenge
 	err := row.Scan(&c.ChallengeID, &c.CertID, &c.Challenger, &c.EvidenceHash, &c.EvidenceURI,
-		&c.OpenedAt, &c.Status, &c.Resolver, &c.ResolvedAt)
+		&c.OpenedAt, &c.Status, &c.Resolver, &c.ResolvedAt, &c.BondAmount, &c.BondRecipient)
 	return c, err
+}
+
+func (p *PostgresStore) SettleChallengeBond(ctx context.Context, challengeID int64, recipient string) error {
+	tag, err := p.pool.Exec(ctx,
+		`UPDATE certificate_challenges SET bond_recipient = $2 WHERE challenge_id = $1`, challengeID, recipient)
+	if err != nil {
+		return fmt.Errorf("settle challenge bond: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (p *PostgresStore) GetChallenge(ctx context.Context, challengeID int64) (*models.CertificateChallenge, error) {
