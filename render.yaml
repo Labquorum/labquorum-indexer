@@ -17,6 +17,11 @@ services:
         value: https://horizon-testnet.stellar.org
       - key: STELLAR_NETWORK_PASSPHRASE
         value: Test SDF Network ; September 2015
+      # First event of the v0.6.0 Testnet deployment (2026-12-07). If this ages out of RPC
+      # retention (~7 days), the indexer starts from the oldest retained ledger with a warning;
+      # bounties, votes, certificates and challenges are still read from contract state.
+      - key: START_LEDGER
+        value: "6122560"
       - key: REVIEWER_REGISTRY_CONTRACT_ID
         value: CC4DB2LV2Q3NDIGS5H2TELJUCEJX7BFU6R7YHTLUXWTGEBIZEKKOP5U3
       - key: REPLICATION_REGISTRY_CONTRACT_ID

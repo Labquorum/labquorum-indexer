@@ -47,6 +47,12 @@ It polls `getEvents` from Soroban RPC for `bounty_escrow`, `reviewer_registry`, 
 | `GET` | `/api/v1/stewards` | List active delegated institutional domain stewards |
 | `POST` | `/api/v1/verify-artifact` | Compute SHA-256 and check matching replication certificates |
 
+## Deploy
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Labquorum/labquorum-indexer)
+
+The button reads [`render.yaml`](render.yaml): a free PostgreSQL database plus the indexer (Docker), pre-configured for the live Testnet contracts. Render prompts for `PUBLIC_APP_URL` (the web app's URL, used for feed links; it can be left empty and set later).
+
 ## Quick Start
 
 ```bash
