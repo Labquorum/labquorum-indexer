@@ -314,8 +314,8 @@ func TestHydrateAndSyncWithMockRPC(t *testing.T) {
 
 	st := store.NewMemoryStore()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	escrowID := "CC6NKALATRV6SQKC57JPBLIH2OZSY6YZ63X3BJJWPNVJCXE27FQJ3R3S"
-	repID := "CBU7WG3JMWI2FZCAMULLCVINWCKJC2KV4ANKNFY3MPVRFJZTPABNJXRR"
+	escrowID := "CD2WQTZ7J5A6NP4PHKCO3OC7BDFFHXMT537XJRWB7M2LP3OLCRAVR6ZZ"
+	repID := "CDXVFILDZK4NHW2HPX62YOSYUQVQNXOIFZHRJIUMEFWGA2LHRT5N4JWC"
 	idx := New(soroban.NewRPCClient(srv.URL), st, []string{escrowID, repID}, 0, time.Second, logger)
 	idx.SetContracts(escrowID, repID)
 
