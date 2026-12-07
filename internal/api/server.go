@@ -81,6 +81,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/certificates/feed.xml", s.handleCertificatesFeedXML)
 	s.mux.HandleFunc("GET /api/v1/certificates/{id}", s.handleGetCertificate)
 	s.mux.HandleFunc("GET /api/v1/certificates/by-artifact/{hash}", s.handleCertsByArtifact)
+	s.mux.HandleFunc("GET /api/v1/challenges", s.handleListChallenges)
+	s.mux.HandleFunc("GET /api/v1/challenges/{id}", s.handleGetChallenge)
 	s.mux.HandleFunc("GET /api/v1/reviewers", s.handleListReviewers)
 	s.mux.HandleFunc("GET /api/v1/reviewers/leaderboard", s.handleReviewerLeaderboard)
 	s.mux.HandleFunc("GET /api/v1/reviewers/{address}", s.handleGetReviewer)
@@ -798,4 +800,70 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) handleListChallenges(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	filter := store.ChallengeFilter{
+		Status:     strings.TrimSpace(q.Get("status")),
+		Challenger: strings.TrimSpace(q.Get("challenger")),
+	}
+	if raw := strings.TrimSpace(q.Get("cert_id")); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			s.writeError(w, http.StatusBadRequest, "invalid cert_id")
+			return
+		}
+		filter.CertID = id
+	}
+	if filter.Status != "" && !validChallengeStatus(filter.Status) {
+		s.writeError(w, http.StatusBadRequest, "status must be Open, Upheld or Rejected")
+		return
+	}
+	s.writeChallengePage(w, r, filter)
+}
+
+func (s *Server) writeChallengePage(w http.ResponseWriter, r *http.Request, filter store.ChallengeFilter) {
+	items, err := s.store.ListChallenges(r.Context(), filter)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to list challenges")
+		return
+	}
+	if items == nil {
+		items = []models.CertificateChallenge{}
+	}
+	offset, limit := parsePagination(r)
+	page, total := paginateSlice(items, offset, limit)
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"challenges": page,
+		"total":      total,
+		"limit":      limit,
+		"offset":     offset,
+	})
+}
+
+func (s *Server) handleGetChallenge(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		s.writeError(w, http.StatusBadRequest, "invalid challenge id")
+		return
+	}
+	c, err := s.store.GetChallenge(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		s.writeError(w, http.StatusNotFound, "challenge not found")
+		return
+	}
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, "failed to load challenge")
+		return
+	}
+	s.writeJSON(w, http.StatusOK, c)
+}
+
+func validChallengeStatus(status string) bool {
+	switch strings.ToLower(status) {
+	case "open", "upheld", "rejected":
+		return true
+	}
+	return false
 }

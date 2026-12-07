@@ -636,3 +636,62 @@ func TestDomainsCertExportFiltersAndReviewerLeaderboard(t *testing.T) {
 		t.Fatalf("unexpected reviewer leaderboard: %+v", lbOut)
 	}
 }
+
+func TestChallengeEndpoints(t *testing.T) {
+	st := store.NewMemoryStore()
+	ctx := context.Background()
+	resolver := "GSTEWARD"
+	_ = st.UpsertChallenge(ctx, models.CertificateChallenge{ChallengeID: 1, CertID: 5, Challenger: "GA", EvidenceURI: "ipfs://a", Status: "Rejected", Resolver: &resolver})
+	_ = st.UpsertChallenge(ctx, models.CertificateChallenge{ChallengeID: 2, CertID: 5, Challenger: "GB", EvidenceURI: "ipfs://b", Status: "Open"})
+	_ = st.UpsertChallenge(ctx, models.CertificateChallenge{ChallengeID: 3, CertID: 6, Challenger: "GA", EvidenceURI: "ipfs://c", Status: "Open"})
+
+	srv := NewServer(config.Config{AllowedOrigins: "*"}, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	type page struct {
+		Challenges []models.CertificateChallenge `json:"challenges"`
+		Total      int                           `json:"total"`
+	}
+	get := func(path string, want int) page {
+		t.Helper()
+		resp, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("GET %s: status %d, want %d", path, resp.StatusCode, want)
+		}
+		var p page
+		_ = json.NewDecoder(resp.Body).Decode(&p)
+		return p
+	}
+
+	if p := get("/api/v1/challenges", http.StatusOK); p.Total != 3 || p.Challenges[0].ChallengeID != 3 {
+		t.Fatalf("expected 3 challenges newest first, got %+v", p)
+	}
+	if p := get("/api/v1/challenges?status=open", http.StatusOK); p.Total != 2 {
+		t.Fatalf("expected 2 open challenges, got %d", p.Total)
+	}
+	if p := get("/api/v1/challenges?challenger=GA&cert_id=5", http.StatusOK); p.Total != 1 {
+		t.Fatalf("expected 1 challenge by GA on cert 5, got %d", p.Total)
+	}
+	if p := get("/api/v1/challenges?cert_id=5", http.StatusOK); p.Total != 2 {
+		t.Fatalf("expected 2 challenges on cert 5, got %d", p.Total)
+	}
+	get("/api/v1/challenges?status=bogus", http.StatusBadRequest)
+	get("/api/v1/challenges?cert_id=abc", http.StatusBadRequest)
+	get("/api/v1/challenges/99", http.StatusNotFound)
+
+	resp, err := http.Get(ts.URL + "/api/v1/challenges/1")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET challenge 1 failed: %v", err)
+	}
+	var c models.CertificateChallenge
+	_ = json.NewDecoder(resp.Body).Decode(&c)
+	resp.Body.Close()
+	if c.Status != "Rejected" || c.Resolver == nil || *c.Resolver != "GSTEWARD" {
+		t.Fatalf("unexpected challenge: %+v", c)
+	}
+}

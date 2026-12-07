@@ -565,6 +565,31 @@ func (idx *Indexer) ApplyDecodedEvent(ctx context.Context, ledger uint64, topics
 			return nil
 		}
 		return idx.store.SetCertificateDisputed(ctx, soroban.ScValToInt64(topics[1]), soroban.ScValToBool(fields["disputed"]))
+
+	case "challenge_opened":
+		if len(topics) < 3 {
+			return nil
+		}
+		return idx.store.UpsertChallenge(ctx, models.CertificateChallenge{
+			ChallengeID:  soroban.ScValToInt64(topics[1]),
+			CertID:       soroban.ScValToInt64(topics[2]),
+			Challenger:   soroban.ScValToString(fields["challenger"]),
+			EvidenceHash: soroban.ScValToString(fields["evidence_hash"]),
+			EvidenceURI:  soroban.ScValToString(fields["evidence_uri"]),
+			OpenedAt:     ts,
+			Status:       "Open",
+		})
+
+	case "challenge_resolved":
+		if len(topics) < 3 {
+			return nil
+		}
+		return idx.store.ResolveChallenge(ctx,
+			soroban.ScValToInt64(topics[1]),
+			soroban.ScValToBool(fields["upheld"]),
+			soroban.ScValToString(fields["resolver"]),
+			ts,
+		)
 	}
 
 	return nil

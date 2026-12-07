@@ -9,6 +9,14 @@ import (
 
 var ErrNotFound = errors.New("record not found")
 
+// ChallengeStatusFor maps a resolution outcome to its stored status label.
+func ChallengeStatusFor(upheld bool) string {
+	if upheld {
+		return "Upheld"
+	}
+	return "Rejected"
+}
+
 type BountyFilter struct {
 	Status   string
 	Domain   string
@@ -22,6 +30,12 @@ type CertificateFilter struct {
 	Outcome      string
 	Replicator   string
 	Disputed     *bool
+}
+
+type ChallengeFilter struct {
+	CertID     int64
+	Status     string
+	Challenger string
 }
 
 type Store interface {
@@ -55,6 +69,11 @@ type Store interface {
 	SetCertificateDisputed(ctx context.Context, certID int64, disputed bool) error
 	GetCertificate(ctx context.Context, certID int64) (*models.Certificate, error)
 	ListCertificates(ctx context.Context, filter CertificateFilter) ([]models.Certificate, error)
+
+	UpsertChallenge(ctx context.Context, c models.CertificateChallenge) error
+	ResolveChallenge(ctx context.Context, challengeID int64, upheld bool, resolver string, resolvedAt int64) error
+	GetChallenge(ctx context.Context, challengeID int64) (*models.CertificateChallenge, error)
+	ListChallenges(ctx context.Context, filter ChallengeFilter) ([]models.CertificateChallenge, error)
 
 	UpsertMetadata(ctx context.Context, m models.BountyMetadata) error
 	GetMetadata(ctx context.Context, artifactHash string) (*models.BountyMetadata, error)

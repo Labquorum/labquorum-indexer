@@ -18,6 +18,7 @@ type MemoryStore struct {
 	votes        map[int64]map[string]models.VerdictVote
 	commitments  map[int64]map[string]models.VerdictCommitment
 	certificates map[int64]models.Certificate
+	challenges   map[int64]models.CertificateChallenge
 	metadata     map[string]models.BountyMetadata
 }
 
@@ -29,6 +30,7 @@ func NewMemoryStore() *MemoryStore {
 		votes:        make(map[int64]map[string]models.VerdictVote),
 		commitments:  make(map[int64]map[string]models.VerdictCommitment),
 		certificates: make(map[int64]models.Certificate),
+		challenges:   make(map[int64]models.CertificateChallenge),
 		metadata:     make(map[string]models.BountyMetadata),
 	}
 }
@@ -442,5 +444,56 @@ func (m *MemoryStore) ListDomainSummaries(_ context.Context) ([]models.DomainSum
 		out = append(out, *s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Domain < out[j].Domain })
+	return out, nil
+}
+
+func (m *MemoryStore) UpsertChallenge(_ context.Context, c models.CertificateChallenge) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.challenges[c.ChallengeID] = c
+	return nil
+}
+
+func (m *MemoryStore) ResolveChallenge(_ context.Context, challengeID int64, upheld bool, resolver string, resolvedAt int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.challenges[challengeID]
+	if !ok {
+		return ErrNotFound
+	}
+	c.Status = ChallengeStatusFor(upheld)
+	c.Resolver = &resolver
+	c.ResolvedAt = resolvedAt
+	m.challenges[challengeID] = c
+	return nil
+}
+
+func (m *MemoryStore) GetChallenge(_ context.Context, challengeID int64) (*models.CertificateChallenge, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	c, ok := m.challenges[challengeID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return &c, nil
+}
+
+func (m *MemoryStore) ListChallenges(_ context.Context, f ChallengeFilter) ([]models.CertificateChallenge, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]models.CertificateChallenge, 0, len(m.challenges))
+	for _, c := range m.challenges {
+		if f.CertID > 0 && c.CertID != f.CertID {
+			continue
+		}
+		if f.Status != "" && !strings.EqualFold(c.Status, f.Status) {
+			continue
+		}
+		if f.Challenger != "" && c.Challenger != f.Challenger {
+			continue
+		}
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ChallengeID > out[j].ChallengeID })
 	return out, nil
 }

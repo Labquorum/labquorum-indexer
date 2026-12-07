@@ -34,6 +34,8 @@ It polls `getEvents` from Soroban RPC for `bounty_escrow`, `reviewer_registry`, 
 | `GET` | `/api/v1/certificates/feed.xml` | Atom 1.0 XML feed of latest 50 replication certificates |
 | `GET` | `/api/v1/certificates/{id}` | Get single replication certificate by ID |
 | `GET` | `/api/v1/certificates/by-artifact/{hash}` | Look up certificates by 64-char artifact SHA-256 |
+| `GET` | `/api/v1/challenges` | List public certificate challenges (`status`, `cert_id`, `challenger` filters) |
+| `GET` | `/api/v1/challenges/{id}` | Fetch one challenge with evidence and resolution |
 | `GET` | `/api/v1/reviewers` | List accredited domain reviewers |
 | `GET` | `/api/v1/reviewers/leaderboard` | Active reviewers ranked by quorum agreements and rate |
 | `GET` | `/api/v1/reviewers/{address}` | Get reviewer profile by Stellar address |

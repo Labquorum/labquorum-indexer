@@ -12,6 +12,7 @@ import (
 
 	"github.com/stellar/go-stellar-sdk/xdr"
 
+	"github.com/Labquorum/labquorum-indexer/internal/models"
 	"github.com/Labquorum/labquorum-indexer/internal/soroban"
 	"github.com/Labquorum/labquorum-indexer/internal/store"
 )
@@ -503,5 +504,62 @@ func TestIndexerCommitRevealAndAffiliationEvents(t *testing.T) {
 	b10, _ := st.GetBounty(ctx, 10)
 	if b10.ClaimDeadline != 3500000 {
 		t.Fatalf("expected extended claim deadline 3500000, got %d", b10.ClaimDeadline)
+	}
+}
+
+func TestIndexerCertificateChallengeEvents(t *testing.T) {
+	st := store.NewMemoryStore()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	idx := New(soroban.NewRPCClient("http://localhost"), st, nil, 0, time.Second, logger)
+	ctx := context.Background()
+
+	_ = st.UpsertCertificate(ctx, models.Certificate{CertID: 7, BountyID: 3, Domain: "BIOMED", Outcome: "Reproduced"})
+	evidence := make([]byte, 32)
+	evidence[0] = 0xee
+
+	if err := idx.ApplyDecodedEvent(ctx, 400, []xdr.ScVal{
+		sym("challenge_opened"), u64v(1), u64v(7),
+	}, mapv(
+		xdr.ScMapEntry{Key: sym("challenger"), Val: strv("GCHALLENGER")},
+		xdr.ScMapEntry{Key: sym("evidence_hash"), Val: bytesv(evidence)},
+		xdr.ScMapEntry{Key: sym("evidence_uri"), Val: strv("ipfs://bafyevidence")},
+	)); err != nil {
+		t.Fatalf("challenge_opened: %v", err)
+	}
+	open, _ := st.ListChallenges(ctx, store.ChallengeFilter{Status: "Open"})
+	if len(open) != 1 || open[0].CertID != 7 || open[0].Challenger != "GCHALLENGER" || open[0].EvidenceURI != "ipfs://bafyevidence" {
+		t.Fatalf("unexpected open challenges: %+v", open)
+	}
+
+	if err := idx.ApplyDecodedEvent(ctx, 401, []xdr.ScVal{
+		sym("challenge_resolved"), u64v(1), u64v(7),
+	}, mapv(
+		xdr.ScMapEntry{Key: sym("resolver"), Val: strv("GSTEWARD")},
+		xdr.ScMapEntry{Key: sym("upheld"), Val: boolv(true)},
+	)); err != nil {
+		t.Fatalf("challenge_resolved: %v", err)
+	}
+	_ = idx.ApplyDecodedEvent(ctx, 401, []xdr.ScVal{
+		sym("certificate_disputed"), u64v(7),
+	}, mapv(xdr.ScMapEntry{Key: sym("disputed"), Val: boolv(true)}))
+
+	c, err := st.GetChallenge(ctx, 1)
+	if err != nil || c.Status != "Upheld" || c.Resolver == nil || *c.Resolver != "GSTEWARD" {
+		t.Fatalf("unexpected resolved challenge: %+v (%v)", c, err)
+	}
+	cert, _ := st.GetCertificate(ctx, 7)
+	if !cert.Disputed {
+		t.Fatalf("expected certificate 7 to be disputed")
+	}
+
+	// Resolving an unknown challenge surfaces ErrNotFound.
+	err = idx.ApplyDecodedEvent(ctx, 402, []xdr.ScVal{
+		sym("challenge_resolved"), u64v(99), u64v(7),
+	}, mapv(
+		xdr.ScMapEntry{Key: sym("resolver"), Val: strv("GADMIN")},
+		xdr.ScMapEntry{Key: sym("upheld"), Val: boolv(false)},
+	))
+	if err == nil {
+		t.Fatalf("expected error resolving unknown challenge")
 	}
 }

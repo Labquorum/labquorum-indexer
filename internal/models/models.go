@@ -125,3 +125,16 @@ type DomainSummary struct {
 	TotalEscrowed     int64  `json:"total_escrowed"`
 	TotalPaidOut      int64  `json:"total_paid_out"`
 }
+
+// CertificateChallenge is a public, evidence-backed challenge against a certificate.
+type CertificateChallenge struct {
+	ChallengeID  int64   `json:"challenge_id"`
+	CertID       int64   `json:"cert_id"`
+	Challenger   string  `json:"challenger"`
+	EvidenceHash string  `json:"evidence_hash"`
+	EvidenceURI  string  `json:"evidence_uri"`
+	OpenedAt     int64   `json:"opened_at"`
+	Status       string  `json:"status"`
+	Resolver     *string `json:"resolver,omitempty"`
+	ResolvedAt   int64   `json:"resolved_at"`
+}

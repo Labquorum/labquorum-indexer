@@ -656,3 +656,75 @@ func (p *PostgresStore) ListDomainSummaries(ctx context.Context) ([]models.Domai
 	}
 	return out, rows.Err()
 }
+
+func (p *PostgresStore) UpsertChallenge(ctx context.Context, c models.CertificateChallenge) error {
+	_, err := p.pool.Exec(ctx, `
+		INSERT INTO certificate_challenges (
+			challenge_id, cert_id, challenger, evidence_hash, evidence_uri, opened_at, status, resolver, resolved_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		ON CONFLICT (challenge_id) DO UPDATE SET
+			status = EXCLUDED.status,
+			resolver = EXCLUDED.resolver,
+			resolved_at = EXCLUDED.resolved_at`,
+		c.ChallengeID, c.CertID, c.Challenger, c.EvidenceHash, c.EvidenceURI, c.OpenedAt, c.Status, c.Resolver, c.ResolvedAt)
+	if err != nil {
+		return fmt.Errorf("upsert challenge: %w", err)
+	}
+	return nil
+}
+
+func (p *PostgresStore) ResolveChallenge(ctx context.Context, challengeID int64, upheld bool, resolver string, resolvedAt int64) error {
+	tag, err := p.pool.Exec(ctx, `
+		UPDATE certificate_challenges SET status = $2, resolver = $3, resolved_at = $4
+		WHERE challenge_id = $1`, challengeID, ChallengeStatusFor(upheld), resolver, resolvedAt)
+	if err != nil {
+		return fmt.Errorf("resolve challenge: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+const challengeColumns = `challenge_id, cert_id, challenger, evidence_hash, evidence_uri, opened_at, status, resolver, resolved_at`
+
+func scanChallenge(row pgx.Row) (models.CertificateChallenge, error) {
+	var c models.CertificateChallenge
+	err := row.Scan(&c.ChallengeID, &c.CertID, &c.Challenger, &c.EvidenceHash, &c.EvidenceURI,
+		&c.OpenedAt, &c.Status, &c.Resolver, &c.ResolvedAt)
+	return c, err
+}
+
+func (p *PostgresStore) GetChallenge(ctx context.Context, challengeID int64) (*models.CertificateChallenge, error) {
+	c, err := scanChallenge(p.pool.QueryRow(ctx,
+		`SELECT `+challengeColumns+` FROM certificate_challenges WHERE challenge_id = $1`, challengeID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get challenge: %w", err)
+	}
+	return &c, nil
+}
+
+func (p *PostgresStore) ListChallenges(ctx context.Context, f ChallengeFilter) ([]models.CertificateChallenge, error) {
+	rows, err := p.pool.Query(ctx, `
+		SELECT `+challengeColumns+` FROM certificate_challenges
+		WHERE ($1 = 0 OR cert_id = $1)
+		  AND ($2 = '' OR LOWER(status) = LOWER($2))
+		  AND ($3 = '' OR challenger = $3)
+		ORDER BY challenge_id DESC`, f.CertID, f.Status, f.Challenger)
+	if err != nil {
+		return nil, fmt.Errorf("list challenges: %w", err)
+	}
+	defer rows.Close()
+	var out []models.CertificateChallenge
+	for rows.Next() {
+		c, err := scanChallenge(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan challenge: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}

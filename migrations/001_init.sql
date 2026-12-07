@@ -99,3 +99,18 @@ CREATE TABLE IF NOT EXISTS domain_stewards (
     steward TEXT NOT NULL,
     updated_at BIGINT NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS certificate_challenges (
+    challenge_id BIGINT PRIMARY KEY,
+    cert_id BIGINT NOT NULL,
+    challenger TEXT NOT NULL,
+    evidence_hash TEXT NOT NULL,
+    evidence_uri TEXT NOT NULL,
+    opened_at BIGINT NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'Open',
+    resolver TEXT,
+    resolved_at BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_certificate_challenges_cert ON certificate_challenges (cert_id);
+CREATE INDEX IF NOT EXISTS idx_certificate_challenges_status ON certificate_challenges (status);

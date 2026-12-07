@@ -149,6 +149,30 @@ paths:
       responses:
         "200":
           description: Certificates matching artifact digest
+  /api/v1/challenges:
+    get:
+      summary: List public certificate challenges (newest first)
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [Open, Upheld, Rejected] } }
+        - { name: cert_id, in: query, schema: { type: integer } }
+        - { name: challenger, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
+      responses:
+        "200":
+          description: Paginated challenges `{challenges, total, limit, offset}`
+        "400":
+          description: Invalid status or cert_id
+  /api/v1/challenges/{id}:
+    get:
+      summary: Get a single certificate challenge by ID
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Challenge JSON with status, evidence hash/URI and resolver
+        "404":
+          description: Challenge not found
   /api/v1/reviewers:
     get:
       summary: List accredited domain reviewers
