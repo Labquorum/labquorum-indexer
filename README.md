@@ -1,4 +1,8 @@
 <p align="center">
+  <img src=".github/assets/banner.svg" alt="LabQuorum" width="100%" />
+</p>
+
+<p align="center">
   <a href="https://github.com/Labquorum/labquorum-indexer/actions/workflows/ci.yml">
     <img src="https://github.com/Labquorum/labquorum-indexer/actions/workflows/ci.yml/badge.svg" alt="CI" />
   </a>
